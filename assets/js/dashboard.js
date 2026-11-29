@@ -2286,71 +2286,7 @@
           SCR.shelves.map(sh => `<option value="${esc(sh.shelf_code)}">${esc(sh.label)}</option>`).join("");
       }
       paintScrFilters();
-      paintTypeList();
     } catch (_) {}
-  }
-
-  /* ------------------------------------------------ types & prices panel */
-  function paintTypeList() {
-    const box = document.getElementById("scrTypeList");
-    if (!box) return;
-    box.innerHTML = SCR.types.map(t => {
-      // سطر واحد: اسم النوع + سعره — مفيش تقسيم ولا تفاصيل زيادة
-      return `
-        <div class="scr-type-row" data-type-row="${esc(t.slug)}">
-          <div class="scr-type-info">
-            <strong>${esc(t.label)}</strong>
-            <span class="scr-type-meta">${tr("اسكرينة", "screen")} · ${Number(t.sell_price) > 0 ? fmtMoney(t.sell_price) : tr("مفيش سعر", "no price")}</span>
-          </div>
-          <div class="scr-type-actions">
-            <input type="number" min="0" step="0.01" class="form-control scr-type-price-in"
-                   data-type-price="${esc(t.slug)}" value="${Number(t.sell_price) > 0 ? t.sell_price : ""}"
-                   placeholder="${tr("السعر", "price")}">
-            <button type="button" class="btn btn-teal btn-sm" data-type-save="${esc(t.slug)}">
-              <i class="fa-solid fa-floppy-disk"></i> ${tr("حفظ", "Save")}
-            </button>
-          </div>
-        </div>`;
-    }).join("");
-    box.querySelectorAll("[data-type-save]").forEach(btn => {
-      btn.addEventListener("click", async () => {
-        const slug = btn.getAttribute("data-type-save");
-        const t = SCR.types.find(x => x.slug === slug);
-        const price = box.querySelector(`[data-type-price="${slug}"]`)?.value ?? "";
-        const fd = new FormData();
-        fd.set("action", "save_type");
-        fd.set("slug", slug);
-        fd.set("name_ar", t ? (t.name_ar || t.label) : slug);
-        fd.set("name_en", t ? (t.name_en || "") : "");
-        fd.set("sell_price", price || "0");
-        try {
-          const res = await apiFetch("api/screens.php", { method: "POST", body: fd });
-          showToast(res.message || tr("اتحفظ", "Saved"));
-          await loadScreensMeta();
-          loadStockBoard();
-        } catch (err) {
-          showToast(err.message, true);
-        }
-      });
-    });
-  }
-
-  function fillTypeForm(slug) {
-    const t = SCR.types.find(x => x.slug === slug);
-    document.getElementById("scrTypeSlug").value = slug || "";
-    document.getElementById("scrTypeAr").value = t ? t.name_ar : "";
-    document.getElementById("scrTypeEn").value = t ? t.name_en : "";
-    const sell = document.getElementById("scrTypeSell");
-    const cost = document.getElementById("scrTypeCost");
-    const min = document.getElementById("scrTypeMin");
-    if (sell) sell.value = t && Number(t.sell_price) > 0 ? t.sell_price : "";
-    if (cost) cost.value = t && Number(t.cost_price) > 0 ? t.cost_price : "";
-    if (min) min.value = t && Number(t.min_sell_price) > 0 ? t.min_sell_price : "";
-    const shell = document.getElementById("screenTypesShell");
-    if (shell) {
-      shell.style.display = "block";
-      shell.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
   }
 
   function paintTypeChecks(preselect) {
@@ -2857,27 +2793,29 @@
     const box = document.getElementById("scrMissingList");
     if (!box) return;
     try {
-      const res = await apiFetch(`api/screens.php?action=missing_report${all ? "&all=1" : ""}`);
+      const res = await apiFetch("api/screens.php?action=missing_report&all=1");
       const rows = res.rows || [];
       const count = document.getElementById("scrMissingCount");
-      if (count) count.textContent = tr(`${rows.length} اسكرينة — إجمالي ${res.pieces || 0} قطعة`,
-        `${rows.length} screens — ${res.pieces || 0} pieces`);
-      box.innerHTML = `<table class="scr-table">
-        <thead><tr><th>${tr("اسم الجهاز", "Device")}</th><th>${tr("التوافقات", "Compatible")}</th><th>${tr("الكمية", "Qty")}</th><th>${tr("الرف", "Shelf")}</th></tr></thead>
-        <tbody>${rows.map(r => `<tr>
-          <td>${esc(r.main_device || "")}<span class="scr-table-no">#${r.glass_no}</span></td>
-          <td class="scr-table-compat">${esc(r.compatible || "—")}</td>
-          <td class="scr-table-qty">${Number(r.quantity) || 0}</td>
-          <td>${esc(r.shelf || "—")}</td>
-        </tr>`).join("")}</tbody></table>`;
+      if (count) count.textContent = tr(`${rows.length} رقم`, `${rows.length} numbers`);
+      // الناقص = رقم عدده صفر
+      const missing = rows.filter(r => Number(r.quantity) <= 0);
+      box.innerHTML = missing.length
+        ? `<table class="scr-table">
+            <thead><tr><th>${tr("الرقم", "#")}</th><th>${tr("الاسم", "Name")}</th><th>${tr("الرف", "Shelf")}</th></tr></thead>
+            <tbody>${missing.map(r => `<tr>
+              <td>#${Number(r.glass_no)}</td>
+              <td>${esc(r.main_device || "")}</td>
+              <td>${esc(r.shelf || "—")}</td>
+            </tr>`).join("")}</tbody></table>`
+        : `<p class="scr-hint">${tr("كل الأرقام فيها عدد — مفيش ناقص", "Every number has stock — nothing missing")}</p>`;
+      // رابط الاكسل جاي جاهز من السيرفر بمساره الصح (بياخد كل الأرقام)
       const link = document.getElementById("btnExportMissing");
-      if (link) link.href = `api/screens.php?action=export_missing${all ? "&all=1" : ""}`;
+      if (link && !link.getAttribute("href")) link.href = apiUrl("api/screens.php?action=export_missing");
     } catch (_) {}
   }
 
-
-  /* ================= لوحة الرفوف: جدول واحد — الرف وعدد كل نوع في عموده ================= */
-  const BRD = { rows: [], types: [], shelves: [], q: "", shown: 60, emptyOnly: false };
+  /* ================= لوحة الرفوف: كل رقم في سطر — الرف + العدد الإجمالي، خلاص ================= */
+  const BRD = { rows: [], shelves: [], solo: [], soloTotal: 0, q: "", shown: 80, soloShown: 30, soloQ: "" };
 
   async function loadStockBoard() {
     const box = document.getElementById("scrBoard");
@@ -2886,107 +2824,149 @@
     try {
       const res = await apiFetch(`api/screens.php?action=stock_board${BRD.q ? "&q=" + encodeURIComponent(BRD.q) : ""}`);
       BRD.rows = res.rows || [];
-      BRD.types = res.types || [];
       BRD.shelves = res.shelves || [];
-      paintBoardHead();
+      BRD.solo = res.solo || [];
+      BRD.soloTotal = res.solo_total || 0;
       paintStockBoard();
+      paintSoloList();
     } catch (err) {
-      box.innerHTML = "";
+      box.innerHTML = `<p class="scr-hint">${esc(err.message)}</p>`;
     }
-  }
-
-  /** رأس الجدول: الرف | الرقم | الأجهزة | نوع نوع نوع … | الإجمالي | حفظ */
-  function paintBoardHead() {
-    const head = document.getElementById("scrBoardHead");
-    if (!head) return;
-    head.innerHTML = `
-      <span class="scr-th scr-th-shelf">${tr("الرف", "Shelf")}</span>
-      <span class="scr-th scr-th-no">${tr("الرقم", "#")}</span>
-      <span class="scr-th scr-th-dev">${tr("الاسم والأجهزة", "Name & devices")}</span>
-      ${BRD.types.map(t => `<span class="scr-th scr-th-qty">${esc(t.label)}</span>`).join("")}
-      <span class="scr-th scr-th-total">${tr("الإجمالي", "Total")}</span>
-      <span class="scr-th scr-th-save"></span>`;
   }
 
   function paintStockBoard() {
     const box = document.getElementById("scrBoard");
-    if (!box) return;
+    const head = document.getElementById("scrBoardHead");
+    if (head) {
+      head.innerHTML = `
+        <span class="scr-th scr-th-shelf">${tr("الرف", "Shelf")}</span>
+        <span class="scr-th scr-th-no">${tr("الرقم", "#")}</span>
+        <span class="scr-th scr-th-dev">${tr("الاسم والأجهزة", "Name & devices")}</span>
+        <span class="scr-th scr-th-qty">${tr("العدد", "Qty")}</span>
+        <span class="scr-th scr-th-save"></span>`;
+    }
+    const head2 = document.getElementById("scrBoardHead2");
+    if (head2) {
+      head2.innerHTML = `
+        <span class="scr-th scr-th-shelf">${tr("الرف", "Shelf")}</span>
+        <span class="scr-th scr-th-no"></span>
+        <span class="scr-th scr-th-dev">${tr("الاسم", "Name")}</span>
+        <span class="scr-th scr-th-qty">${tr("العدد", "Qty")}</span>
+        <span class="scr-th scr-th-save"></span>`;
+    }
     const toolbar = document.getElementById("scrBoardToolbar");
-    const emptyCount = BRD.rows.filter(r => !r.shelf_code).length;
     if (toolbar) {
+      const empty = BRD.rows.filter(r => !r.shelf_code).length;
+      const units = BRD.rows.reduce((sum, r) => sum + (Number(r.quantity) || 0), 0);
+      const firstShelf = BRD.shelves[0] || "";
       toolbar.innerHTML = `
-        <span class="scr-hint">${BRD.rows.length} ${tr("رقم", "numbers")} · ${emptyCount} ${tr("من غير رف", "without a shelf")}</span>
-        ${emptyCount ? `<button type="button" class="btn btn-ghost btn-sm" id="btnFillShelves">
-          <i class="fa-solid fa-wand-magic-sparkles"></i> ${tr("اللي من غير رف خليه " + BRD.shelves[0] + "؟", "Put the shelf-less on " + (BRD.shelves[0] || "?"))}
-        </button>` : ""}`;
+        <span class="scr-hint">${BRD.rows.length} ${tr("مجموعة", "groups")} · ${units} ${tr("اسكرينة", "screens")}${empty ? ` · ${empty} ${tr("من غير رف", "no shelf")}` : ""}</span>
+        ${empty && firstShelf ? `<button type="button" class="btn btn-ghost btn-sm" id="btnFillShelves">
+            <i class="fa-solid fa-wand-magic-sparkles"></i> ${tr("اللي من غير رف خليه " + firstShelf, "Put the shelf-less on " + firstShelf)}
+          </button>` : ""}`;
       document.getElementById("btnFillShelves")?.addEventListener("click", fillEmptyShelves);
     }
-
+    if (!box) return;
     const rows = BRD.rows.slice(0, BRD.shown);
     if (!rows.length) {
-      box.innerHTML = `<p class="scr-hint">${tr("مفيش نتيجة — جرّب رقم أو رف أو اسم تاني", "Nothing found — try another number, shelf or name")}</p>`;
+      box.innerHTML = `<p class="scr-hint">${tr("مفيش أرقام لسه — ضيف اسم جهاز تحت وهو بياخد رقم لوحده.", "No numbers yet — add a device name below and it gets its own number.")}</p>`;
       const more0 = document.getElementById("scrBoardMore");
       if (more0) more0.innerHTML = "";
       return;
     }
-    box.innerHTML = rows.map(r => {
-      const cells = BRD.types.map(t => {
-        const c = (r.cells || {})[t.slug];
-        if (!c) {
-          return `<label class="scr-td scr-td-qty is-none" title="${tr("مفيش اسكرينة من النوع ده على الرقم", "no screen of this type on this number")}">
-            <span>—</span></label>`;
-        }
-        return `<label class="scr-td scr-td-qty">
-          <input type="number" min="0" step="1" class="form-control scr-qty-input"
-                 data-cell="${r.glass_no}:${esc(t.slug)}" data-screen="${c.screen_id}"
-                 value="${c.quantity}" inputmode="numeric">
-        </label>`;
-      }).join("");
-      return `<div class="scr-row ${r.shelf_code ? "" : "is-noshelf"}" data-row="${r.glass_no}">
+    box.innerHTML = rows.map(r => `<div class="scr-row${r.shelf_code ? "" : " is-noshelf"}" data-row="${r.glass_no}">
         <div class="scr-td scr-td-shelf">
           <input type="text" class="form-control scr-shelf-input" list="scrShelfOptions"
-                 data-shelf-row="${r.glass_no}" value="${esc(r.shelf_code || "")}"
-                 placeholder="${tr("رف", "shelf")}">
+                 data-shelf-row="${r.glass_no}" value="${esc(r.shelf_code || "")}" placeholder="${tr("رف", "shelf")}">
         </div>
         <div class="scr-td scr-td-no">#${r.glass_no}</div>
         <div class="scr-td scr-td-dev">
           <strong>${esc(r.glass_label || "")}</strong>
-          <span>${r.device_count} ${tr("جهاز متوافق", "compatible")}</span>
+          <span>${r.device_count > 1
+            ? `${r.device_count} ${tr("أجهزة على نفس الاسكرينة", "devices share this screen")}`
+            : tr("لوحده — مفيش توافقات", "on its own")}</span>
         </div>
-        ${cells}
-        <div class="scr-td scr-td-total"><b>${r.total}</b></div>
+        <div class="scr-td scr-td-qty">
+          <input type="number" min="0" step="1" inputmode="numeric" class="form-control scr-qty-input"
+                 data-row-qty="${r.glass_no}" value="${Number(r.quantity) || 0}">
+        </div>
         <div class="scr-td scr-td-save">
           <button type="button" class="btn btn-teal btn-sm" data-row-save="${r.glass_no}">
             <i class="fa-solid fa-floppy-disk"></i>
           </button>
         </div>
-      </div>`;
-    }).join("") + `<datalist id="scrShelfOptions">${BRD.shelves.map(sc => `<option value="${esc(sc)}">`).join("")}</datalist>`;
+      </div>`).join("") + `<datalist id="scrShelfOptions">${BRD.shelves.map(sc => `<option value="${esc(sc)}">`).join("")}</datalist>`;
 
     box.querySelectorAll("[data-row-save]").forEach(btn => {
       btn.addEventListener("click", () => saveBoardRow(Number(btn.getAttribute("data-row-save"))));
-    });
-    // العدد على طول في نفس الخانة: تغيير الرقم بيحدّث الإجمالي قبل الحفظ
-    box.querySelectorAll("[data-cell]").forEach(inp => {
-      inp.addEventListener("input", () => {
-        const rowNo = Number(String(inp.getAttribute("data-cell")).split(":")[0]);
-        const row = BRD.rows.find(r => r.glass_no === rowNo);
-        const el = box.querySelector(`[data-row="${rowNo}"] .scr-td-total b`);
-        if (!row || !el) return;
-        let sum = 0;
-        box.querySelectorAll(`[data-row="${rowNo}"] [data-cell]`).forEach(i => { sum += Number(i.value) || 0; });
-        el.textContent = sum;
-      });
     });
     const more = document.getElementById("scrBoardMore");
     if (more) {
       more.innerHTML = BRD.rows.length > BRD.shown
         ? `<button type="button" class="btn btn-ghost btn-sm" id="btnBoardMore">${tr("اعرض أكتر", "Show more")} (${BRD.rows.length - BRD.shown})</button>`
         : "";
-      document.getElementById("btnBoardMore")?.addEventListener("click", () => {
-        BRD.shown += 60;
-        paintStockBoard();
-      });
+      document.getElementById("btnBoardMore")?.addEventListener("click", () => { BRD.shown += 80; paintStockBoard(); });
+    }
+  }
+
+  /* الأسماء اللي ملهاش مجموعة: كل واحد سطر لوحده برفّه وعدده */
+  function paintSoloList() {
+    const box = document.getElementById("scrSoloList");
+    if (!box) return;
+    const count = document.getElementById("scrSoloCount");
+    if (count) count.textContent = `${BRD.soloTotal} ${tr("جهاز", "devices")}`;
+    const all = (BRD.solo || []).filter(d => !BRD.soloQ || String(d.label).toLowerCase().includes(BRD.soloQ.toLowerCase()));
+    const rows = all.slice(0, BRD.soloShown);
+    if (!rows.length) {
+      box.innerHTML = `<p class="scr-hint">${tr("كل الأسماء دخلت مجموعات — مفيش حاجة هنا", "Every name is in a group — nothing here")}</p>`;
+      return;
+    }
+    box.innerHTML = rows.map(d => `<div class="scr-row is-solo" data-solo-row="${d.device_id}">
+        <div class="scr-td scr-td-shelf">
+          <input type="text" class="form-control scr-shelf-input" list="scrShelfOptions2"
+                 data-solo-shelf="${d.device_id}" placeholder="${tr("رف", "shelf")}">
+        </div>
+        <div class="scr-td scr-td-no"><i class="fa-solid fa-user"></i></div>
+        <div class="scr-td scr-td-dev">
+          <strong>${esc(d.label)}</strong>
+          <span>${tr("لوحده — مفيش توافقات", "on its own — no compatibility")}</span>
+        </div>
+        <div class="scr-td scr-td-qty">
+          <input type="number" min="0" step="1" inputmode="numeric" class="form-control scr-qty-input"
+                 data-solo-qty="${d.device_id}" value="0">
+        </div>
+        <div class="scr-td scr-td-save">
+          <button type="button" class="btn btn-teal btn-sm" data-solo-save="${d.device_id}">
+            <i class="fa-solid fa-plus"></i>
+          </button>
+        </div>
+      </div>`).join("") + `<datalist id="scrShelfOptions2">${BRD.shelves.map(sc => `<option value="${esc(sc)}">`).join("")}</datalist>`;
+    box.querySelectorAll("[data-solo-save]").forEach(btn => {
+      btn.addEventListener("click", () => saveSoloRow(Number(btn.getAttribute("data-solo-save"))));
+    });
+    const more = document.getElementById("scrSoloMore");
+    if (more) {
+      more.innerHTML = all.length > BRD.soloShown
+        ? `<button type="button" class="btn btn-ghost btn-sm" id="btnSoloMore">${tr("اعرض أكتر", "Show more")} (${all.length - BRD.soloShown})</button>`
+        : "";
+      document.getElementById("btnSoloMore")?.addEventListener("click", () => { BRD.soloShown += 30; paintSoloList(); });
+    }
+  }
+
+  /** جهاز لوحده: بياخد رقم ومجموعة لوحده، ورفّه وعدده من نفس السطر */
+  async function saveSoloRow(deviceId) {
+    const fd = new FormData();
+    fd.set("action", "assign_glass");
+    fd.set("glass_no", "0");
+    fd.set("shelf_code", (document.querySelector(`[data-solo-shelf="${deviceId}"]`)?.value || "").trim());
+    fd.set("quantity", (document.querySelector(`[data-solo-qty="${deviceId}"]`)?.value || "0").trim() || "0");
+    fd.append("device_ids[]", String(deviceId));
+    try {
+      const res = await apiFetch("api/screens.php", { method: "POST", body: fd });
+      showToast(res.message || tr("بقى مجموعة لوحده", "Now its own group"));
+      await loadStockBoard();
+    } catch (err) {
+      showToast(err.message, true);
     }
   }
 
@@ -3006,34 +2986,28 @@
     });
     try {
       await Promise.all(jobs);
-      showToast(tr(`اتحفظ: ${jobs.length} رقم على رف ${shelf}`, `${jobs.length} numbers on shelf ${shelf}`));
+      showToast(tr(`${jobs.length} رقم على رف ${shelf}`, `${jobs.length} numbers on shelf ${shelf}`));
       await loadStockBoard();
     } catch (err) {
       showToast(err.message, true);
     }
   }
 
-  /** حفظ سطر واحد: الرف + العدد لكل نوع اللي اتغيّر */
+  /** حفظ سطر واحد: الرف + العدد الإجمالي */
   async function saveBoardRow(no) {
     const row = BRD.rows.find(r => Number(r.glass_no) === Number(no));
     if (!row) return;
     const jobs = [];
-    BRD.types.forEach(t => {
-      const c = (row.cells || {})[t.slug];
-      const inp = document.querySelector(`[data-cell="${no}:${t.slug}"]`);
-      if (!c || !inp) return;
-      const want = Number(inp.value);
-      if (Number.isFinite(want) && want !== Number(c.quantity)) {
-        const fd = new FormData();
-        fd.set("action", "set_qty");
-        fd.set("id", String(c.screen_id));
-        fd.set("quantity", String(Math.max(0, want)));
-        jobs.push(apiFetch("api/screens.php", { method: "POST", body: fd }));
-      }
-    });
-    const shelfEl = document.querySelector(`[data-shelf-row="${no}"]`);
-    const shelf = shelfEl ? shelfEl.value.trim() : row.shelf_code;
-    if (shelf !== row.shelf_code) {
+    const wantQty = Math.max(0, Number(document.querySelector(`[data-row-qty="${no}"]`)?.value || 0));
+    if (Number.isFinite(wantQty) && wantQty !== Number(row.quantity)) {
+      const fd = new FormData();
+      fd.set("action", "set_qty");
+      fd.set("glass_no", String(no));
+      fd.set("quantity", String(wantQty));
+      jobs.push(apiFetch("api/screens.php", { method: "POST", body: fd }));
+    }
+    const shelf = (document.querySelector(`[data-shelf-row="${no}"]`)?.value || "").trim();
+    if (shelf !== (row.shelf_code || "")) {
       const fd = new FormData();
       fd.set("action", "set_shelf");
       fd.set("glass_no", String(no));
@@ -3047,64 +3021,7 @@
     }
     try {
       await Promise.all(jobs);
-      showToast(tr(`الرقم ${no} اتحفظ`, `Number ${no} saved`));
-      await loadStockBoard();
-    } catch (err) {
-      showToast(err.message, true);
-    }
-  }
-
-  /** جهاز لوحده: اكتب رقم موجود أو سيبها فاضية = رقم جديد، وبيتربط في نفس السطر */
-  async function linkSoloDevice(deviceId) {
-    const box = document.querySelector(`[data-solo-no="${deviceId}"]`);
-    const no = (box?.value || "").trim();
-    const fd = new FormData();
-    fd.set("action", "assign_glass");
-    fd.set("glass_no", no || "0");
-    fd.append("device_ids[]", String(deviceId));
-    try {
-      const res = await apiFetch("api/screens.php", { method: "POST", body: fd });
-      showToast(res.message || tr("تم الربط", "Linked"));
-      await loadStockBoard();
-    } catch (err) {
-      showToast(err.message, true);
-    }
-  }
-
-  /** حفظ سطر واحد: العدد لكل نوع + الرف */
-  async function saveBoardRow(no) {
-    const row = BRD.rows.find(r => Number(r.glass_no) === no);
-    if (!row) return;
-    const inputs = document.querySelectorAll(`[data-qty-id]`);
-    const jobs = [];
-    (row.types || []).forEach(t => {
-      const inp = [...inputs].find(i => Number(i.getAttribute("data-qty-id")) === Number(t.screen_id));
-      const want = inp ? Number(inp.value) : t.quantity;
-      if (Number.isFinite(want) && want !== t.quantity) {
-        const fd = new FormData();
-        fd.set("action", "set_qty");
-        fd.set("id", String(t.screen_id));
-        fd.set("quantity", String(Math.max(0, want)));
-        jobs.push(apiFetch("api/screens.php", { method: "POST", body: fd }));
-      }
-    });
-    const shelf = document.querySelector(`[data-shelf-no="${no}"]`)?.value.trim() ?? row.shelf_code;
-    const drawer = document.querySelector(`[data-drawer-no="${no}"]`)?.value.trim() ?? row.drawer_label;
-    if (shelf !== row.shelf_code || drawer !== row.drawer_label) {
-      const fd = new FormData();
-      fd.set("action", "set_shelf");
-      fd.set("glass_no", String(no));
-      fd.set("shelf_code", shelf);
-      fd.set("drawer_label", drawer);
-      jobs.push(apiFetch("api/screens.php", { method: "POST", body: fd }));
-    }
-    if (!jobs.length) {
-      showToast(tr("مفيش حاجة اتغيرت", "Nothing changed"));
-      return;
-    }
-    try {
-      await Promise.all(jobs);
-      showToast(tr(`الرقم ${no} اتحفظ`, `Number ${no} saved`));
+      showToast(tr(`#${no} اتحفظ`, `#${no} saved`));
       await loadStockBoard();
     } catch (err) {
       showToast(err.message, true);
@@ -3120,6 +3037,12 @@
       brdTimer = window.setTimeout(() => { BRD.q = q; BRD.shown = 60; loadStockBoard(); }, 220);
     });
     document.getElementById("btnBoardRefresh")?.addEventListener("click", () => loadStockBoard());
+    let soloTimer = 0;
+    document.getElementById("scrSoloSearch")?.addEventListener("input", e => {
+      window.clearTimeout(soloTimer);
+      const q = e.currentTarget.value.trim();
+      soloTimer = window.setTimeout(() => { BRD.soloQ = q; BRD.soloShown = 30; paintSoloList(); }, 180);
+    });
     loadStockBoard();
 
     /* ١ إضافة جهاز */
@@ -3500,7 +3423,6 @@
     document.getElementById("btnNewScreen")?.addEventListener("click", () => openScreenForm(0));
     initGlassNumbers();
     initScreenSections();
-    paintTypeList();
     loadMissingList(true);
     document.querySelectorAll("[data-close-shell]").forEach(btn => {
       btn.addEventListener("click", () => {
@@ -3539,7 +3461,8 @@
       }
     });
 
-    document.getElementById("screenTypeForm")?.addEventListener("submit", async e => {
+    // فورم الأنواع القديم اتشال من الشاشة — التعديل بقى في لوحة الرف والعدد
+    if (false) document.getElementById("screenTypeForm")?.addEventListener("submit", async e => {
       e.preventDefault();
       const fd = new FormData();
       fd.set("action", "save_type");

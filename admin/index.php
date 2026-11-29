@@ -700,7 +700,7 @@ $jsConfig = [
           <div class="scr-block">
             <div class="scr-block-head">
               <h3><i class="fa-solid fa-warehouse"></i> <?= $en ? 'Shelf & quantity — edit right here' : 'الرف والعدد — عدّل هنا على طول' ?></h3>
-              <span class="scr-hint"><?= $en ? 'Pick the shelf, then type the quantity next to each type. One Save per row.' : 'اختار الرف، واكتب العدد قدام النوع. حفظ واحد في السطر.' ?></span>
+              <span class="scr-hint"><?= $en ? 'Pick the shelf, type how many screens are on it, then Save. One number = one group.' : 'اختار الرف، واكتب الرقم ده فيه كام اسكرينة، واضغط حفظ. كل رقم = مجموعة لوحده.' ?></span>
             </div>
             <div id="scrBoardToolbar"></div>
             <div class="scr-table-head" id="scrBoardHead"></div>
@@ -713,6 +713,24 @@ $jsConfig = [
               <button type="button" class="btn btn-ghost btn-sm" id="btnBoardRefresh"><i class="fa-solid fa-rotate"></i></button>
             </div>
             <div class="scr-pager" id="scrBoardMore"></div>
+          </div>
+
+          <!-- ٢-ب · أسماء لسه ملهاش مجموعة: كل واحد لوحده، برفّه وعدده -->
+          <div class="scr-block">
+            <div class="scr-block-head">
+              <h3><i class="fa-solid fa-user-tag"></i> <?= $en ? 'Names with no group — each on its own' : 'أسماء لسه ملهاش مجموعة — كل واحد لوحده' ?></h3>
+              <span class="scr-hint"><?= $en ? 'Put a shelf and a quantity on its row, and it becomes its own group.' : 'حطّ رف وعدد في سطره، ويبقى مجموعة لوحده.' ?></span>
+            </div>
+            <div class="scr-search-row" style="margin-bottom:10px;">
+              <div class="scr-search-field">
+                <i class="fa-solid fa-magnifying-glass"></i>
+                <input type="text" id="scrSoloSearch" autocomplete="off" placeholder="<?= $en ? 'Search the device name…' : 'ابحث باسم الجهاز…' ?>">
+              </div>
+              <span class="scr-hint" id="scrSoloCount"></span>
+            </div>
+            <div class="scr-table-head" id="scrBoardHead2"></div>
+            <div class="scr-board" id="scrSoloList"></div>
+            <div class="scr-pager" id="scrSoloMore"></div>
           </div>
 
           <!-- ٣ · الأجهزة: ماركة ← أجهزتها كلها -->
@@ -758,25 +776,11 @@ $jsConfig = [
             </form>
           </div>
 
-          <!-- ٤ · الأنواع: سطر واحد لكل نوع، سعر واحد، من غير أي تقسيم -->
-          <div class="scr-block">
-            <div class="scr-block-head">
-              <h3><i class="fa-solid fa-layer-group"></i> <?= $en ? 'Screen types & price' : 'أنواع الاسكرينات وسعرها' ?></h3>
-              <span class="scr-hint"><?= $en ? 'One line per type: name and price. That is all.' : 'سطر لكل نوع: اسمه وسعره. وخلاص.' ?></span>
-            </div>
-            <div class="scr-type-list" id="scrTypeList"></div>
-            <form id="screenTypeForm" class="scr-add-fields">
-              <input type="text" name="name_ar" id="scrTypeAr" class="form-control" required placeholder="<?= $en ? 'Type name — HD, Panda…' : 'اسم النوع — HD، باندا…' ?>">
-              <input type="number" name="sell_price" id="scrTypeSell" class="form-control" min="0" step="0.01" placeholder="<?= $en ? 'Price' : 'السعر' ?>">
-              <button type="submit" class="btn btn-teal"><i class="fa-solid fa-plus"></i> <?= $en ? 'Add type' : 'ضيف نوع' ?></button>
-            </form>
-          </div>
-
-          <!-- ٥ · الناقص: اسكرينات خلصت أو مش موجودة -->
+          <!-- ٤ · الناقص: أرقام خلصت أو مش موجودة -->
           <div class="scr-block">
             <div class="scr-block-head">
               <h3><i class="fa-solid fa-triangle-exclamation"></i> <?= $en ? 'Missing screens' : 'الاسكرينات الناقصة' ?></h3>
-              <a class="btn btn-gold btn-sm" id="btnExportMissing" href="api/screens.php?action=export_missing">
+              <a class="btn btn-gold btn-sm" id="btnExportMissing" href="<?= e(appUrl('api/screens.php?action=export_missing')) ?>">
                 <i class="fa-solid fa-file-excel"></i> <?= $en ? 'Excel' : 'اكسل' ?>
               </a>
             </div>

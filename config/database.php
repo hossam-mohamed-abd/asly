@@ -39,6 +39,7 @@ class Database
             self::seedScreenCatalog(self::$pdo);
             self::migrateLegacyProtectors(self::$pdo);
             self::importScreensSeed(self::$pdo);
+            self::resetGroupsOnce(self::$pdo);
             self::ensureDeviceNames(self::$pdo);
             return self::$pdo;
         }
@@ -71,6 +72,7 @@ class Database
             self::seedScreenCatalog(self::$pdo);
             self::migrateLegacyProtectors(self::$pdo);
             self::importScreensSeed(self::$pdo);
+            self::resetGroupsOnce(self::$pdo);
             self::ensureDeviceNames(self::$pdo);
         } catch (PDOException $e) {
             if (strpos($e->getMessage(), '1049') !== false || stripos($e->getMessage(), 'Unknown database') !== false) {
@@ -276,6 +278,7 @@ class Database
                 label TEXT DEFAULT NULL,
                 shelf_code TEXT DEFAULT NULL,
                 drawer_label TEXT DEFAULT NULL,
+                total_qty INTEGER NOT NULL DEFAULT 0,
                 width_mm REAL DEFAULT NULL,
                 height_mm REAL DEFAULT NULL,
                 diag_inch REAL DEFAULT NULL,
@@ -442,6 +445,9 @@ class Database
                 if (!isset($cols['drawer_label'])) {
                     $pdo->exec("ALTER TABLE screen_glasses ADD COLUMN drawer_label TEXT DEFAULT NULL");
                 }
+                if (!isset($cols['total_qty'])) {
+                    $pdo->exec("ALTER TABLE screen_glasses ADD COLUMN total_qty INTEGER NOT NULL DEFAULT 0");
+                }
             } else {
                 $cols = [];
                 foreach ($pdo->query('SHOW COLUMNS FROM `screen_glasses`')->fetchAll() as $c) {
@@ -455,6 +461,9 @@ class Database
                 }
                 if (!isset($cols['drawer_label'])) {
                     $pdo->exec("ALTER TABLE `screen_glasses` ADD COLUMN `drawer_label` VARCHAR(80) DEFAULT NULL AFTER `shelf_code`");
+                }
+                if (!isset($cols['total_qty'])) {
+                    $pdo->exec("ALTER TABLE `screen_glasses` ADD COLUMN `total_qty` INT NOT NULL DEFAULT 0 AFTER `drawer_label`");
                 }
             }
         } catch (Throwable $e) {
@@ -690,6 +699,48 @@ class Database
         self::replayCatalogStatements($pdo, $sqlFile);
         self::markZeusLinks($pdo);
         self::markCatalogSeeded($pdo);
+    }
+
+    /**
+     * تصفير المجموعات مرة واحدة: الأسماء كلها بتفضل موجودة، ومفيش أي مجموعة ولا توافق جاهز.
+     * الأدمن هو اللي يعمل المجموعات. النسخة القديمة بتتحفظ في settings قبل المسح.
+     * بعد التصفير: أي جهاز ملوش مجموعة بيقف لوحده في بلوك «أجهزة ملهاش توافقات»,
+     * وأول ما تحطّله رف وعدد بيبقى مجموعة لوحده برقم.
+     */
+    private static function resetGroupsOnce(PDO $pdo): void
+    {
+        try {
+            if ((int)$pdo->query("SELECT COUNT(*) FROM settings WHERE setting_key = 'groups_reset_v1'")->fetchColumn() > 0) {
+                return;
+            }
+        } catch (Throwable $e) {
+            return; // مفيش جدول settings: مش هنلمس حاجة
+        }
+        try {
+            // ١) نسخة احتياطية من الأرقام القديمة قبل المسح
+            $backup = ['glasses' => [], 'devices' => []];
+            foreach ($pdo->query('SELECT glass_no, label, shelf_code, drawer_label FROM screen_glasses ORDER BY glass_no ASC') as $g) {
+                $backup['glasses'][] = $g;
+            }
+            foreach ($pdo->query('SELECT device_id, glass_no FROM device_glass_map') as $m) {
+                $backup['devices'][] = $m;
+            }
+            $json = json_encode($backup, JSON_UNESCAPED_UNICODE) ?: '{}';
+            $pdo->prepare('DELETE FROM settings WHERE setting_key = ?')->execute(['groups_backup_v1']);
+            $pdo->prepare('INSERT INTO settings (setting_key, setting_value) VALUES (?, ?)')
+                ->execute(['groups_backup_v1', mb_substr($json, 0, 60000)]);
+
+            // ٢) مسح المجموعات والتوافقات — الأسماء بس هي اللي بتفضل
+            $pdo->exec('DELETE FROM device_glass_map');
+            $pdo->exec('DELETE FROM screen_glass_links');
+            $pdo->exec('DELETE FROM screen_compatibility');
+            $pdo->exec('DELETE FROM screen_protectors');
+            $pdo->exec('DELETE FROM screen_glasses');
+
+            $pdo->prepare('INSERT INTO settings (setting_key, setting_value) VALUES (?, ?)')->execute(['groups_reset_v1', '1']);
+        } catch (Throwable $e) {
+            error_log('groups reset: ' . $e->getMessage());
+        }
     }
 
     private static function markCatalogSeeded(PDO $pdo): void

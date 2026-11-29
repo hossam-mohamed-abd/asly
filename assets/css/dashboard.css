@@ -3941,3 +3941,10 @@ html[dir="rtl"] .sidebar-edge-btn {
   .scr-row { grid-template-columns: 1fr 1fr; }
   .scr-td-dev { grid-column: 1 / -1; }
 }
+
+/* الجدول بسيط: رف | رقم | اسم | عدد | حفظ */
+.scr-table-head, .scr-row {
+  grid-template-columns: 110px 70px minmax(180px, 1fr) 90px 52px;
+}
+.scr-row.is-solo { background: #fbfdfe; border-color: #eef2f6; }
+.scr-row.is-solo .scr-td-no { color: var(--db-muted, #64748b); }
