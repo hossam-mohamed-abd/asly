@@ -3232,8 +3232,11 @@
       const fd = new FormData();
       fd.set("action", "save_type");
       fd.set("slug", document.getElementById("scrTypeSlug").value || "");
-      fd.set("name_ar", document.getElementById("scrTypeAr").value);
-      fd.set("name_en", document.getElementById("scrTypeEn").value);
+      // الاسم اللي الأدمن كتبه هو اللي بيتحفظ — العربي أو الإنجليزي، مش لازم الاتنين
+      const arName = document.getElementById("scrTypeAr").value.trim();
+      const enName = document.getElementById("scrTypeEn").value.trim();
+      fd.set("name_ar", arName || enName);
+      fd.set("name_en", enName || arName);
       fd.set("sell_price", document.getElementById("scrTypeSell").value || "0");
       fd.set("cost_price", document.getElementById("scrTypeCost").value || "0");
       fd.set("min_sell_price", document.getElementById("scrTypeMin").value || "0");

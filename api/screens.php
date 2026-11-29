@@ -1823,6 +1823,10 @@ if ($action === 'save_type') {
     if ($slug === '') {
         $slug = preg_replace('/[^a-z0-9]+/', '_', strtolower($nameEn ?: $nameAr)) ?: '';
         $slug = trim((string)$slug, '_');
+        if ($slug === '') {
+            // اسم عربي بس (مات، نانو…): مفيش حروف لاتينية نعمل منها slug، فبنولّد واحد ثابت
+            $slug = 'type_' . substr(md5($nameAr . '|' . $nameEn), 0, 8);
+        }
     }
     if ($slug === '' || ($nameAr === '' && $nameEn === '')) {
         jsonResponse(['ok' => false, 'error' => $en ? 'Type name is required.' : 'اسم النوع مطلوب.'], 400);

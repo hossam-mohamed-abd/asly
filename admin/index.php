@@ -753,7 +753,7 @@ $jsConfig = [
                 </div>
                 <div class="form-group">
                   <label><?= $en ? 'Type name (English)' : 'اسم النوع بالإنجليزي' ?></label>
-                  <input type="text" name="name_en" id="scrTypeEn" class="form-control" placeholder="Tempered 9H">
+                  <input type="text" name="name_en" id="scrTypeEn" class="form-control" placeholder="<?= $en ? '(optional)' : '(اختياري)' ?>">
                 </div>
               </div>
               <div class="scr-type-prices">
