@@ -1821,6 +1821,75 @@ if ($method === 'GET') {
         ]);
     }
 
+    /** لوحة واحدة فيها كل رقم: الرف + العدد لكل نوع — الأدمن بيعدّل في مكانه */
+    if ($action === 'stock_board') {
+        $q = trim((string)($_GET['q'] ?? ''));
+        $rows = [];
+        $sql = '
+            SELECT g.glass_no, g.label AS glass_label, g.shelf_code, g.drawer_label,
+                   s.id AS screen_id, s.type_slug, s.quantity, s.low_stock_threshold
+            FROM screen_glasses g
+            LEFT JOIN screen_glass_links l ON l.glass_no = g.glass_no
+            LEFT JOIN screen_protectors s ON s.id = l.screen_id AND s.is_active = 1
+            WHERE g.is_active = 1
+        ';
+        $params = [];
+        if ($q !== '') {
+            $sql .= ' AND (CAST(g.glass_no AS CHAR) LIKE ? OR g.label LIKE ?
+                      OR g.glass_no IN (SELECT m.glass_no FROM device_glass_map m
+                          INNER JOIN device_models d ON d.id = m.device_id
+                          WHERE d.brand LIKE ? OR d.model_name LIKE ?))';
+            $like = '%' . $q . '%';
+            array_push($params, $like, $like, $like, $like);
+        }
+        $sql .= ' ORDER BY g.glass_no ASC, s.type_slug ASC';
+        $st = $pdo->prepare($sql);
+        $st->execute($params);
+        $typeNames = [];
+        foreach (screenTypes($pdo) as $t) {
+            $typeNames[$t['slug']] = typeLabel($t, false);
+        }
+        $devs = [];
+        foreach ($pdo->query('SELECT m.glass_no, d.brand, d.model_name FROM device_glass_map m
+                              INNER JOIN device_models d ON d.id = m.device_id AND d.is_active = 1') as $r) {
+            $devs[(int)$r['glass_no']][] = labelForModel($r);
+        }
+        $seen = [];
+        foreach ($st->fetchAll() as $r) {
+            $no = (int)$r['glass_no'];
+            $key = $no . '|' . (string)($r['screen_id'] ?? '');
+            if (isset($seen[$key])) {
+                continue;
+            }
+            $seen[$key] = true;
+            if (!isset($rows[$no])) {
+                $list = $devs[$no] ?? [];
+                $rows[$no] = [
+                    'glass_no' => $no,
+                    'glass_label' => (string)($r['glass_label'] ?? ''),
+                    'shelf_code' => (string)($r['shelf_code'] ?? ''),
+                    'drawer_label' => (string)($r['drawer_label'] ?? ''),
+                    'device_count' => count($list),
+                    'devices' => array_slice($list, 0, 40),
+                    'types' => [],
+                    'total' => 0,
+                ];
+            }
+            if ($r['screen_id'] !== null) {
+                $qty = (int)$r['quantity'];
+                $rows[$no]['types'][] = [
+                    'screen_id' => (int)$r['screen_id'],
+                    'type_slug' => (string)$r['type_slug'],
+                    'type_label' => $typeNames[$r['type_slug']] ?? (string)$r['type_slug'],
+                    'quantity' => $qty,
+                    'is_low' => $qty <= (int)$r['low_stock_threshold'],
+                ];
+                $rows[$no]['total'] += $qty;
+            }
+        }
+        jsonResponse(['ok' => true, 'rows' => array_values($rows), 'count' => count($rows)]);
+    }
+
     if ($action === 'shelves') {
         $rows = $pdo->query('SELECT * FROM shelves ORDER BY sort_order ASC, shelf_code ASC')->fetchAll();
         $out = [];
@@ -2300,16 +2369,34 @@ if ($action === 'delete_glass') {
 /** put phones on a number: { glass_no, device_ids[] | model_id | device {brand, model_name} } */
 if ($action === 'assign_glass') {
     $no = (int)($input['glass_no'] ?? 0);
-    $chk = $pdo->prepare('SELECT COUNT(*) FROM screen_glasses WHERE glass_no = ? AND is_active = 1');
-    $chk->execute([$no]);
-    if (!(int)$chk->fetchColumn()) {
-        jsonResponse(['ok' => false, 'error' => $en ? 'Create the glass number first.' : 'اعمل رقم الزجاجة الأول.'], 404);
-    }
     $ids = array_map('intval', (array)($input['device_ids'] ?? []));
     if (!empty($input['model_id'])) {
         $ids[] = (int)$input['model_id'];
     }
     $ids = array_values(array_unique(array_filter($ids)));
+    // رقم جديد (0 أو رقم مش موجود): بنعمله على طول — مفيش خطوة زيادة على الأدمن
+    $chk = $pdo->prepare('SELECT COUNT(*) FROM screen_glasses WHERE glass_no = ? AND is_active = 1');
+    $chk->execute([$no]);
+    $exists = (int)$chk->fetchColumn() > 0;
+    if (!$exists) {
+        if (!$ids) {
+            jsonResponse(['ok' => false, 'error' => $en ? 'Pick a device or an existing number.' : 'اختار جهاز أو رقم موجود.'], 400);
+        }
+        $first = null;
+        $st0 = $pdo->prepare('SELECT brand, model_name FROM device_models WHERE id = ?');
+        foreach ($ids as $did) {
+            $st0->execute([$did]);
+            $row0 = $st0->fetch();
+            if ($row0) {
+                $first = $row0;
+                break;
+            }
+        }
+        $newNo = nextGlassNumber($pdo);
+        $pdo->prepare('INSERT INTO screen_glasses (glass_no, label, is_active, created_at) VALUES (?, ?, 1, ?)')
+            ->execute([$newNo, $first ? labelForModel($first) : ('رقم ' . $newNo), date('Y-m-d H:i:s')]);
+        $no = $newNo;
+    }
 
     // لو أي جهاز منهم أصلاً في مجموعة تانية، كله بيتجمع في رقم واحد
     $existing = glassGroupsOfDevices($pdo, $ids);
@@ -2626,6 +2713,27 @@ if ($action === 'delete_size') {
         $pdo->prepare('DELETE FROM screen_protectors WHERE id = ?')->execute([$sid]);
     }
     jsonResponse(['ok' => true, 'deleted' => count($ids), 'message' => $en ? 'Size removed.' : 'تم حذف المقاس.']);
+}
+
+/* العدد بالمطلق: الأدمن بيكتب الرقم اللي هو شايفه في الرف */
+if ($action === 'set_qty') {
+    $id = (int)($input['id'] ?? 0);
+    $qty = max(0, (int)($input['quantity'] ?? 0));
+    $stmt = $pdo->prepare('SELECT * FROM screen_protectors WHERE id = ?');
+    $stmt->execute([$id]);
+    $row = $stmt->fetch();
+    if (!$row) {
+        jsonResponse(['ok' => false, 'error' => $en ? 'Screen not found.' : 'الاسكرينة غير موجودة.'], 404);
+    }
+    $before = (int)$row['quantity'];
+    if ($before !== $qty) {
+        $now = date('Y-m-d H:i:s');
+        $pdo->prepare('UPDATE screen_protectors SET quantity = ?, updated_at = ? WHERE id = ?')->execute([$qty, $now, $id]);
+        $pdo->prepare('INSERT INTO screen_movements (screen_id, movement_type, qty_before, qty_after, note, user_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+            ->execute([$id, 'adjust', $before, $qty, $en ? 'Quantity edited from the shelf board' : 'تعديل العدد من لوحة الرفوف', $user['full_name'] ?? '', $now]);
+        syncScreenToProduct($pdo, $id, $en);
+    }
+    jsonResponse(['ok' => true, 'quantity' => $qty, 'message' => $en ? 'Quantity saved.' : 'العدد اتحفظ.']);
 }
 
 if ($action === 'adjust') {

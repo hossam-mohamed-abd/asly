@@ -3762,3 +3762,119 @@ html[dir="rtl"] .sidebar-edge-btn {
   padding: 1px 8px;
 }
 .scr-brand-loading { padding: 18px; text-align: center; color: var(--db-muted, #64748b); }
+
+/* ============================================================
+   شاشة الاسكرينات المبسّطة: بلوكات واضحة، التعديل في مكانه
+   ============================================================ */
+.scr-simple { display: flex; flex-direction: column; gap: 16px; }
+.scr-block {
+  background: #fff;
+  border: 1px solid #e6edf3;
+  border-radius: 16px;
+  padding: 16px 18px;
+}
+.scr-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.scr-block-head h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 900;
+  color: var(--db-teal-800, #0d9297);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* لوحة الرفوف: رقم | اسم | عدد لكل نوع | رف | إجمالي | حفظ */
+.scr-board { display: flex; flex-direction: column; gap: 6px; max-height: 620px; overflow-y: auto; }
+.scr-board-row {
+  display: grid;
+  grid-template-columns: 62px minmax(150px, 1.4fr) minmax(220px, 2fr) 190px 66px 92px;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid #eef2f6;
+  border-radius: 12px;
+  background: #fbfdfe;
+}
+@media (max-width: 1080px) {
+  .scr-board-row { grid-template-columns: 1fr 1fr; }
+  .scr-board-name { grid-column: 1 / -1; }
+}
+.scr-board-no {
+  font-weight: 900;
+  color: var(--db-teal-800, #0d9297);
+  font-size: 0.9rem;
+  direction: ltr;
+  text-align: center;
+}
+.scr-board-name strong { display: block; font-size: 0.84rem; font-weight: 800; }
+.scr-board-name span { font-size: 0.72rem; color: var(--db-muted, #64748b); }
+.scr-board-qty { display: flex; gap: 6px; flex-wrap: wrap; }
+.scr-qty-cell {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: #fff;
+  border: 1px solid #e6edf3;
+  border-radius: 9px;
+  padding: 3px 6px;
+  margin: 0;
+}
+.scr-qty-type { font-size: 0.72rem; font-weight: 800; color: var(--db-muted, #64748b); }
+.scr-qty-input {
+  width: 62px !important;
+  min-height: 30px !important;
+  padding: 2px 6px !important;
+  text-align: center;
+  font-weight: 900;
+  border: none !important;
+  background: transparent !important;
+}
+.scr-qty-input:focus { outline: 2px solid var(--db-teal-800, #0d9297); border-radius: 6px; }
+.scr-qty-none { font-size: 0.75rem; color: #b91c1c; }
+.scr-board-shelf { display: flex; gap: 4px; }
+.scr-shelf-input {
+  min-height: 30px !important;
+  padding: 3px 7px !important;
+  font-size: 0.8rem;
+  font-weight: 800;
+}
+.scr-board-total { text-align: center; }
+.scr-board-total b { font-size: 1rem; color: #047857; }
+.scr-board-total span { display: block; font-size: 0.68rem; color: var(--db-muted, #64748b); }
+
+/* إضافة جهاز/نوع في سطر واحد */
+.scr-add-inline {
+  margin-top: 14px;
+  border-top: 1px dashed #e2e8f0;
+  padding-top: 12px;
+}
+.scr-add-inline > strong {
+  display: block;
+  font-size: 0.86rem;
+  color: var(--db-teal-800, #0d9297);
+  margin-bottom: 8px;
+}
+.scr-add-fields {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.scr-add-fields .form-control { flex: 1; min-width: 150px; margin: 0; }
+.scr-add-fields .btn { flex: 0 0 auto; }
+.scr-type-actions { display: flex; align-items: center; gap: 6px; }
+.scr-type-price-in {
+  width: 110px !important;
+  min-height: 32px !important;
+  margin: 0 !important;
+  font-weight: 900;
+  text-align: center;
+}
