@@ -32,6 +32,7 @@ class Database
                 self::ensureProductColumnsSqlite(self::$pdo);
                 self::ensureScreensSqlite(self::$pdo);
                 self::ensureGlassColumns(self::$pdo);
+                self::renameSupplierGlassLabels(self::$pdo);
                 self::migrateScreensColumns(self::$pdo);
                 self::rebuildLegacyProtectors(self::$pdo);
             }
@@ -62,6 +63,7 @@ class Database
                 self::ensureProductColumnsMysql(self::$pdo);
                 self::ensureScreensMysql(self::$pdo);
                 self::ensureGlassColumns(self::$pdo);
+                self::renameSupplierGlassLabels(self::$pdo);
                 self::migrateScreensColumns(self::$pdo);
                 self::rebuildLegacyProtectors(self::$pdo);
             }
@@ -455,6 +457,51 @@ class Database
             }
         } catch (Throwable $e) {
             // الجدول لسه مش موجود: هيتعمل بالأعمدة الجديدة من DDL
+        }
+    }
+
+    /**
+     * أسماء أرقام الزجاج كانت جاية من شيت المورد: «ZEUS A15 (6.52-inch)»، «Supplier group A11».
+     * دي أسماء موردين مش أجهزة، فبتتغير لاسم الجهاز الحقيقي اللي على الرقم.
+     * الاسم القديم بيفضل في notes كمرجع، ومبيتمسحش أي اسم الأدمن كتبه بإيده.
+     */
+    private static function renameSupplierGlassLabels(PDO $pdo): void
+    {
+        try {
+            $rows = $pdo->query("SELECT glass_no, label, notes FROM screen_glasses WHERE label LIKE 'ZEUS%' OR label LIKE 'Supplier group%' OR label LIKE 'ASLY%'")->fetchAll();
+        } catch (Throwable $e) {
+            return;
+        }
+        if (!$rows) {
+            return;
+        }
+        $devStmt = $pdo->prepare('SELECT d.brand, d.model_name FROM device_glass_map m INNER JOIN device_models d ON d.id = m.device_id WHERE m.glass_no = ? ORDER BY d.brand ASC, d.model_name ASC');
+        $upd = $pdo->prepare('UPDATE screen_glasses SET label = ?, notes = ? WHERE glass_no = ?');
+        foreach ($rows as $row) {
+            $no = (int)$row['glass_no'];
+            $devStmt->execute([$no]);
+            $names = [];
+            foreach ($devStmt->fetchAll() as $d) {
+                $names[] = trim((string)$d['brand'] . ' ' . (string)$d['model_name']);
+            }
+            if (!$names) {
+                $newLabel = 'رقم ' . $no . ' — فاضي';
+            } elseif (count($names) === 1) {
+                $newLabel = $names[0];
+            } else {
+                $head = implode(' · ', array_slice($names, 0, 3));
+                $rest = count($names) - 3;
+                $newLabel = $rest > 0 ? $head . ' +' . $rest : $head;
+            }
+            $note = trim((string)($row['notes'] ?? ''));
+            if (!str_starts_with($note, 'اسم المورد')) {
+                $note = trim('اسم المورد: ' . (string)$row['label'] . ($note !== '' ? ' — ' . $note : ''));
+            }
+            try {
+                $upd->execute([mb_substr($newLabel, 0, 120), mb_substr($note, 0, 200), $no]);
+            } catch (Throwable $e) {
+                // صف واحد مش مشكلة
+            }
         }
     }
 

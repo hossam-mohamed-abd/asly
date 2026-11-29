@@ -707,12 +707,31 @@ $jsConfig = [
 
           <!-- ١ · إضافة جهاز -->
           <div class="scr-view scr-section" id="scrSecAddDevice" style="display:none;">
-            <h3><i class="fa-solid fa-mobile-plus"></i> <?= $en ? 'Add a device to the catalog' : 'ضيف جهاز للكتالوج' ?></h3>
+            <h3><i class="fa-solid fa-mobile-plus"></i> <?= $en ? 'Devices — by brand' : 'الأجهزة — بالمـاركة' ?></h3>
+            <p class="scr-hint"><?= $en
+              ? 'Every device in the catalog, grouped by brand. Pick a brand, see its devices as names, then add the device you sell or link it to a glass.'
+              : 'كل الأجهزة اللي في الكتالوج، مقسّمة بالمـاركة. اختار ماركة، شوف أجهزتها بأسمائها، وبعدين ضيف اللي بتبيعه أو اربطه بزجاجة.' ?></p>
+            <div class="scr-brand-browser">
+              <div class="scr-brand-list" id="scrBrandList"></div>
+              <div class="scr-brand-panel">
+                <div class="scr-model-add">
+                  <i class="fa-solid fa-magnifying-glass"></i>
+                  <input type="text" id="scrBrandDeviceSearch" class="form-control" autocomplete="off"
+                         placeholder="<?= $en ? 'Search inside the brand… (A15, C53, Hot 10)' : 'ابحث جوه الماركة… (A15، C53، Hot 10)' ?>">
+                </div>
+                <div class="scr-brand-head" id="scrBrandHead"></div>
+                <div class="scr-brand-devices" id="scrBrandDevices"></div>
+                <div class="scr-pager" id="scrBrandPager"></div>
+              </div>
+            </div>
+
+            <h3 style="margin-top:22px;"><i class="fa-solid fa-plus"></i> <?= $en ? 'Device not in the list? Add it' : 'الجهاز مش في القايمة؟ ضيفه' ?></h3>
             <form id="scrAddDeviceForm" class="scr-two">
               <div class="form-group">
                 <label><?= $en ? 'Brand' : 'الماركة' ?></label>
-                <input type="text" name="brand" id="scrDevBrand" class="form-control" list="scrBrandList" required placeholder="Xiaomi / Samsung / Infinix…">
-                <datalist id="scrBrandList"></datalist>
+                <select name="brand" id="scrDevBrand" class="form-control" required>
+                  <option value=""><?= $en ? 'Pick a brand' : 'اختار ماركة' ?></option>
+                </select>
               </div>
               <div class="form-group">
                 <label><?= $en ? 'Device model' : 'موديل الجهاز' ?></label>
@@ -733,7 +752,7 @@ $jsConfig = [
               </div>
               <div class="scr-form-actions" style="grid-column:1/-1;">
                 <button type="submit" class="btn btn-teal"><i class="fa-solid fa-plus"></i> <?= $en ? 'Add device' : 'إضافة الجهاز' ?></button>
-                <span class="scr-hint"><?= $en ? 'No sizes, no measuring.' : 'من غير مقاسات ولا قياس.' ?></span>
+                <span class="scr-hint"><?= $en ? 'The device name is the phone model itself (Galaxy A15, Redmi Note 14…) — never a supplier or a sheet name. No sizes, no measuring.' : 'اسم الجهاز هو اسم الموبايل نفسه (Galaxy A15، Redmi Note 14…) — مش اسم مورد ولا اسم شيت. من غير مقاسات ولا قياس.' ?></span>
               </div>
             </form>
             <p class="scr-hint" id="scrDevCount"></p>
@@ -806,8 +825,13 @@ $jsConfig = [
                 <input type="text" id="scrShelfDrawer" class="form-control" placeholder="<?= $en ? 'Drawer 3' : 'درج 3' ?>">
               </div>
             </div>
+            <div class="form-group" style="margin-top:12px;">
+              <label><?= $en ? 'The group name (shown to everyone) — real device names only' : 'اسم المجموعة (اللي بيظهر للكل) — أسماء أجهزة حقيقية بس' ?></label>
+              <input type="text" id="scrGlassRename" class="form-control" placeholder="<?= $en ? 'Samsung Galaxy A15 · Oppo A15 · Infinix Hot 10i' : 'Samsung Galaxy A15 · Oppo A15 · Infinix Hot 10i' ?>">
+            </div>
             <div class="scr-form-actions">
               <button type="button" class="btn btn-teal" id="btnSaveShelfAssign"><i class="fa-solid fa-floppy-disk"></i> <?= $en ? 'Save the shelf' : 'حفظ الرف' ?></button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btnRenameGlass"><i class="fa-solid fa-pen"></i> <?= $en ? 'Save the name' : 'حفظ الاسم' ?></button>
               <span class="scr-hint" id="scrShelfTarget"></span>
             </div>
             <div class="scr-glass-list" id="scrShelfBoard"></div>
@@ -903,8 +927,8 @@ $jsConfig = [
                 <input type="text" id="glassNoLabel" class="form-control" readonly value="<?= $en ? 'auto' : 'تلقائي' ?>">
               </div>
               <div class="form-group">
-                <label><?= $en ? 'Glass name / its phone model' : 'اسم الزجاجة / موديل موبايلها' ?></label>
-                <input type="text" id="glassLabel" class="form-control" placeholder="<?= $en ? 'e.g. ZEUS A15 or Galaxy A12' : 'مثال: زجاج A15 أو جالاكسي A12' ?>">
+                <label><?= $en ? 'Glass name — real device names only' : 'اسم الزجاجة — أسماء أجهزة حقيقية بس' ?></label>
+                <input type="text" id="glassLabel" class="form-control" placeholder="<?= $en ? 'e.g. Samsung Galaxy A15 · Oppo A15' : 'مثال: Samsung Galaxy A15 · Oppo A15' ?>">
               </div>
             </div>
             <div class="scr-model-add">

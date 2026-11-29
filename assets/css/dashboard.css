@@ -3648,3 +3648,117 @@ html[dir="rtl"] .sidebar-edge-btn {
   line-height: 1.6;
 }
 .scr-table-qty { font-weight: 900; text-align: center; }
+
+/* مستعرض الأجهزة: ماركة → أجهزة بأسمائها */
+.scr-brand-browser {
+  display: grid;
+  grid-template-columns: 190px 1fr;
+  gap: 14px;
+  align-items: start;
+}
+@media (max-width: 820px) {
+  .scr-brand-browser { grid-template-columns: 1fr; }
+}
+.scr-brand-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 430px;
+  overflow-y: auto;
+  padding-inline-end: 4px;
+}
+.scr-brand-chip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid #e6edf3;
+  background: #fff;
+  border-radius: 10px;
+  padding: 8px 11px;
+  font-size: 0.85rem;
+  font-weight: 800;
+  color: var(--db-text, #1e293b);
+  cursor: pointer;
+  text-align: start;
+}
+.scr-brand-chip > span { flex: 1; }
+.scr-brand-chip em {
+  font-style: normal;
+  font-size: 0.72rem;
+  color: var(--db-muted, #64748b);
+  background: #f1f5f9;
+  border-radius: 999px;
+  padding: 1px 7px;
+}
+.scr-brand-chip i { color: #059669; font-size: 0.7rem; }
+.scr-brand-chip:hover { border-color: var(--db-teal-800, #0d9297); }
+.scr-brand-chip.is-active {
+  background: var(--db-teal-800, #0d9297);
+  border-color: var(--db-teal-800, #0d9297);
+  color: #fff;
+}
+.scr-brand-chip.is-active em { background: rgba(255, 255, 255, 0.22); color: #fff; }
+.scr-brand-chip.is-active i { color: #bbf7d0; }
+
+.scr-brand-panel { min-width: 0; }
+.scr-brand-head {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  flex-wrap: wrap;
+  margin: 8px 0;
+  font-size: 0.85rem;
+}
+.scr-brand-head strong { font-size: 1rem; font-weight: 900; color: var(--db-teal-800, #0d9297); }
+.scr-brand-head span { color: var(--db-muted, #64748b); font-weight: 700; }
+.scr-brand-head em { font-style: normal; font-size: 0.74rem; color: var(--db-muted, #94a3b8); }
+
+.scr-brand-devices {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 6px;
+  max-height: 430px;
+  overflow-y: auto;
+}
+.scr-dev-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid #eef2f6;
+  border-radius: 9px;
+  padding: 7px 10px;
+  background: #fbfdfe;
+  font-size: 0.83rem;
+  flex-wrap: wrap;
+}
+.scr-dev-name { font-weight: 800; flex: 1; min-width: 90px; }
+.scr-dev-name em {
+  font-style: normal;
+  font-size: 0.72rem;
+  color: var(--db-muted, #94a3b8);
+  font-weight: 700;
+}
+.scr-dev-glass {
+  font-size: 0.72rem;
+  font-weight: 900;
+  color: var(--db-teal-800, #0d9297);
+  background: #effafa;
+  border-radius: 999px;
+  padding: 1px 8px;
+  direction: ltr;
+}
+.scr-dev-shelf {
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: #b45309;
+}
+.scr-dev-noshelf,
+.scr-dev-noglass {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: #b91c1c;
+  background: #fef2f2;
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+.scr-brand-loading { padding: 18px; text-align: center; color: var(--db-muted, #64748b); }

@@ -961,7 +961,13 @@ function decorateScreens(PDO $pdo, array $rows): array
 
 function labelForModel(array $model): string
 {
-    return trim($model['brand'] . ' ' . $model['model_name']);
+    $brand = trim((string)($model['brand'] ?? ''));
+    $name = trim((string)($model['model_name'] ?? ''));
+    // «Nothing Phone (3a)» مش «Nothing Nothing Phone (3a)»
+    if ($brand !== '' && $name !== '' && str_starts_with(mb_strtolower($name), mb_strtolower($brand))) {
+        return $name;
+    }
+    return trim($brand . ' ' . $name);
 }
 
 /** two protectors belong on one card when they are the same sheet / same glass */
@@ -1101,19 +1107,22 @@ function groupScreenRows(PDO $pdo, array $rows, bool $en, ?array $matchedModel =
         if (preg_match('/^(ZS-[A-Z0-9]+)-/', (string)($first['barcode'] ?? ''), $mm)) {
             $sheet = $mm[1];
         }
+        // عنوان الكارت = اسم جهاز حقيقي من الكتالوج. اسم الشيت/المورد هو باركود جوه النظام بس،
+        // ومبيظهرش للمستخدم في أي مكان.
         if ($matchedModel) {
             $card['card_title'] = labelForModel($matchedModel);
-        } elseif ($sheet !== '') {
-            // the ZEUS sheets are named after the phone they are cut for: A15, C53, A21s…
-            $card['card_title'] = ($en ? 'ZEUS ' : 'زجاج ') . preg_replace('/^ZS-/', '', $sheet);
-        } else {
+        } elseif ($models) {
             $brands = [];
             foreach ($models as $m) {
                 $brands[(string)$m['brand']] = true;
             }
             $card['card_title'] = count($brands) === 1
                 ? (string)array_key_first($brands)
-                : ($models[0]['label'] ?? $group['size_label']);
+                : (string)$models[0]['label'];
+        } elseif ($glassNo[(int)$first['id']] ?? null) {
+            $card['card_title'] = glassLabel($pdo, (int)$glassNo[(int)$first['id']]);
+        } else {
+            $card['card_title'] = (string)($group['size_label'] ?? '');
         }
         $card['glass_no'] = $glassNo[(int)$first['id']] ?? ($glassNo[(int)($types[0]['id'] ?? 0)] ?? null);
         $card['quantity'] = array_sum(array_map(fn($t) => (int)$t['quantity'], $types));
@@ -1218,6 +1227,21 @@ function stripEmployeePrices($rows)
         $out[] = $row;
     }
     return $out;
+}
+
+/** اسم رقم الزجاجة كما هو مخزّن (اسم أجهزة، مش اسم مورد) */
+function glassLabel(PDO $pdo, int $glassNo): string
+{
+    if ($glassNo <= 0) {
+        return '';
+    }
+    try {
+        $st = $pdo->prepare('SELECT label FROM screen_glasses WHERE glass_no = ? LIMIT 1');
+        $st->execute([$glassNo]);
+        return (string)$st->fetchColumn();
+    } catch (Throwable $e) {
+        return '';
+    }
 }
 
 function locateDevice(PDO $pdo, string $q): array
@@ -1712,12 +1736,89 @@ if ($method === 'GET') {
     }
 
     if ($action === 'brands') {
-        $rows = $pdo->query('SELECT brand, COUNT(*) AS total FROM device_models WHERE is_active = 1 GROUP BY brand ORDER BY brand ASC')->fetchAll();
+        // كل ماركة بعدد أجهزتها وعدد اللي عندهم اسكرينة — عشان الأدمن يبدأ من الماركة
+        $rows = $pdo->query('
+            SELECT d.brand,
+                   COUNT(*) AS total,
+                   SUM(CASE WHEN EXISTS (SELECT 1 FROM device_glass_map m WHERE m.device_id = d.id) THEN 1 ELSE 0 END) AS stocked
+            FROM device_models d
+            WHERE d.is_active = 1
+            GROUP BY d.brand
+            ORDER BY d.brand ASC
+        ')->fetchAll();
         $out = [];
         foreach ($rows as $r) {
-            $out[] = ['brand' => $r['brand'], 'total' => (int)$r['total']];
+            $out[] = ['brand' => $r['brand'], 'total' => (int)$r['total'], 'stocked' => (int)$r['stocked']];
         }
-        jsonResponse(['ok' => true, 'brands' => $out]);
+        jsonResponse(['ok' => true, 'brands' => $out, 'total' => array_sum(array_column($out, 'total'))]);
+    }
+
+    /** كل أجهزة ماركة واحدة، بالصفحات، وكل جهاز جاي مع رقم زجاجته ورفّه */
+    if ($action === 'brand_devices') {
+        $brand = trim((string)($_GET['brand'] ?? ''));
+        $q = trim((string)($_GET['q'] ?? ''));
+        $page = max(1, (int)($_GET['page'] ?? 1));
+        $per = min(200, max(10, (int)($_GET['per_page'] ?? 60)));
+        if ($brand === '') {
+            jsonResponse(['ok' => false, 'error' => $en ? 'Pick a brand.' : 'اختار ماركة.'], 400);
+        }
+        $where = ['d.is_active = 1', 'd.brand = ?'];
+        $params = [$brand];
+        if ($q !== '') {
+            $where[] = '(d.model_name LIKE ? OR d.search_key LIKE ?)';
+            $params[] = '%' . $q . '%';
+            $params[] = '%' . mb_strtolower($q) . '%';
+        }
+        $countStmt = $pdo->prepare('SELECT COUNT(*) FROM device_models d WHERE ' . implode(' AND ', $where));
+        $countStmt->execute($params);
+        $total = (int)$countStmt->fetchColumn();
+        $stmt = $pdo->prepare('SELECT d.id, d.brand, d.model_name, d.device_kind, d.screen_inch FROM device_models d WHERE '
+            . implode(' AND ', $where)
+            // اللي عندنا له زجاجة بيظهر الأول، وبعده الأجهزة (مش التابلت) بالاسم
+            . ' ORDER BY (EXISTS (SELECT 1 FROM device_glass_map m2 WHERE m2.device_id = d.id)) DESC,'
+            . " (d.device_kind = 'tablet') ASC, d.model_name ASC LIMIT " . $per . ' OFFSET ' . (($page - 1) * $per));
+        $stmt->execute($params);
+        $rows = $stmt->fetchAll();
+        $out = [];
+        if ($rows) {
+            $ids = implode(',', array_map(fn($r) => (int)$r['id'], $rows));
+            $map = [];
+            foreach ($pdo->query("
+                SELECT m.device_id, m.glass_no, g.label AS glass_label, g.shelf_code, g.drawer_label
+                FROM device_glass_map m
+                LEFT JOIN screen_glasses g ON g.glass_no = m.glass_no
+                WHERE m.device_id IN ($ids)
+                ORDER BY m.glass_no ASC
+            ") as $r) {
+                $map[(int)$r['device_id']][] = [
+                    'glass_no' => (int)$r['glass_no'],
+                    'glass_label' => (string)($r['glass_label'] ?? ''),
+                    'shelf' => trim((string)($r['shelf_code'] ?? '') . ((string)($r['drawer_label'] ?? '') !== '' ? ' - ' . $r['drawer_label'] : '')),
+                ];
+            }
+            foreach ($rows as $r) {
+                $dev = labelForModel($r);
+                $out[] = [
+                    'id' => (int)$r['id'],
+                    'brand' => (string)$r['brand'],
+                    'model_name' => (string)$r['model_name'],
+                    'label' => $dev,
+                    'device_kind' => (string)($r['device_kind'] ?? 'phone'),
+                    'screen_inch' => $r['screen_inch'] !== null ? (float)$r['screen_inch'] : null,
+                    'glass_numbers' => array_map(fn($g) => $g['glass_no'], $map[(int)$r['id']] ?? []),
+                    'glasses' => $map[(int)$r['id']] ?? [],
+                ];
+            }
+        }
+        jsonResponse([
+            'ok' => true,
+            'brand' => $brand,
+            'devices' => $out,
+            'total' => $total,
+            'page' => $page,
+            'per_page' => $per,
+            'pages' => max(1, (int)ceil($total / $per)),
+        ]);
     }
 
     if ($action === 'shelves') {
@@ -1867,6 +1968,31 @@ if ($action === 'save_type') {
 }
 
 /* رف لمجموعة كاملة أو لجهاز لوحده — بنفس المنطق: المجموعة هي اللي بتاخد الرف */
+/* اسم رقم الزجاجة بيتكتب بأسماء الأجهزة الحقيقية اللي عليها */
+if ($action === 'rename_glass') {
+    $no = (int)($input['glass_no'] ?? 0);
+    $label = trim((string)($input['label'] ?? ''));
+    if ($no <= 0) {
+        jsonResponse(['ok' => false, 'error' => $en ? 'Pick a glass number.' : 'اختار رقم زجاجة.'], 400);
+    }
+    if ($label === '') {
+        jsonResponse(['ok' => false, 'error' => $en ? 'Type a name made of real device names.' : 'اكتب اسم من أسماء أجهزة حقيقية.'], 400);
+    }
+    $chk = $pdo->prepare('SELECT COUNT(*) FROM screen_glasses WHERE glass_no = ?');
+    $chk->execute([$no]);
+    if (!(int)$chk->fetchColumn()) {
+        jsonResponse(['ok' => false, 'error' => $en ? 'No glass with this number.' : 'مفيش زجاجة بالرقم ده.'], 404);
+    }
+    $pdo->prepare('UPDATE screen_glasses SET label = ? WHERE glass_no = ?')->execute([mb_substr($label, 0, 120), $no]);
+    jsonResponse([
+        'ok' => true,
+        'glass_no' => $no,
+        'label' => $label,
+        'message' => $en ? 'Glass name updated.' : 'اسم الزجاجة اتغير.',
+        'glass' => glassDetail($pdo, $no),
+    ]);
+}
+
 if ($action === 'set_shelf') {
     $shelf = trim((string)($input['shelf_code'] ?? ''));
     $drawer = trim((string)($input['drawer_label'] ?? ''));

@@ -2279,7 +2279,7 @@
       ]);
       SCR.types = typesRes.types || [];
       SCR.shelves = shelvesRes.shelves || [];
-      SCR.brands = brandsRes.brands || [];
+      SCR.brands = (brandsRes.brands || []).slice().sort((a, b) => b.total - a.total);
       const shelfSelect = document.getElementById("scrShelf");
       if (shelfSelect) {
         shelfSelect.innerHTML = `<option value="">${tr("بدون رف", "No shelf")}</option>` +
@@ -2577,10 +2577,115 @@
     if (sec === "addType") paintTypeList();
   }
 
+
+  /* ============== مستعرض الأجهزة: كل ماركة لوحدها، وكل جهاز باسمه ============== */
+  const BRW = { brand: "", page: 1, q: "", brandList: [], devices: [], total: 0, pages: 1 };
+
+  async function loadBrandList() {
+    const box = document.getElementById("scrBrandList");
+    if (!box) return;
+    try {
+      const res = await apiFetch("api/screens.php?action=brands");
+      BRW.brandList = res.brands || [];
+      if (!BRW.brand) BRW.brand = BRW.brandList[0]?.brand || "";
+      paintBrandList();
+      // the "add device" select carries exactly the same brands as the catalog
+      const sel = document.getElementById("scrDevBrand");
+      if (sel) {
+        const cur = sel.value;
+        sel.innerHTML = `<option value="">${tr("اختار ماركة", "Pick a brand")}</option>` +
+          BRW.brandList.map(b => `<option value="${esc(b.brand)}">${esc(b.brand)} (${b.total})</option>`).join("") +
+          `<option value="__new">${tr("+ ماركة جديدة", "+ New brand")}</option>`;
+        if (cur) sel.value = cur;
+        if (BRW.brand && !cur) sel.value = BRW.brand;
+      }
+      await loadBrandDevices(1);
+    } catch (_) {}
+  }
+
+  function paintBrandList() {
+    const box = document.getElementById("scrBrandList");
+    if (!box) return;
+    box.innerHTML = BRW.brandList.map(b => `
+      <button type="button" class="scr-brand-chip${b.brand === BRW.brand ? " is-active" : ""}" data-brand="${esc(b.brand)}">
+        <span>${esc(b.brand)}</span>
+        <em>${b.total}</em>
+        ${b.stocked ? `<i class="fa-solid fa-circle-check" title="${tr("فيه اسكرينات", "has screens")}"></i>` : ""}
+      </button>`).join("");
+    box.querySelectorAll("[data-brand]").forEach(btn => btn.addEventListener("click", () => {
+      BRW.brand = btn.getAttribute("data-brand");
+      BRW.q = "";
+      const search = document.getElementById("scrBrandDeviceSearch");
+      if (search) search.value = "";
+      const sel = document.getElementById("scrDevBrand");
+      if (sel) sel.value = BRW.brand;
+      paintBrandList();
+      loadBrandDevices(1);
+    }));
+  }
+
+  async function loadBrandDevices(page) {
+    const list = document.getElementById("scrBrandDevices");
+    const head = document.getElementById("scrBrandHead");
+    if (!list || !BRW.brand) return;
+    BRW.page = page || 1;
+    list.innerHTML = `<div class="scr-brand-loading"><i class="fa-solid fa-spinner fa-spin"></i></div>`;
+    try {
+      const params = new URLSearchParams({ action: "brand_devices", brand: BRW.brand, page: String(BRW.page), per_page: "60" });
+      if (BRW.q) params.set("q", BRW.q);
+      const res = await apiFetch(`api/screens.php?${params.toString()}`);
+      BRW.devices = res.devices || [];
+      BRW.total = res.total || 0;
+      BRW.pages = res.pages || 1;
+      if (head) head.innerHTML = `<strong>${esc(BRW.brand)}</strong> <span>${BRW.total} ${tr("جهاز", "devices")}</span>
+        <em>${tr("كل جهاز هنا اسمه من الكتالوج — مفيش أسماء موردين", "every name here comes from the catalog")}</em>`;
+      list.innerHTML = BRW.devices.map(d => {
+        const glass = (d.glasses || [])[0];
+        const tag = glass
+          ? `<span class="scr-dev-glass">#${glass.glass_no}</span>${glass.shelf ? `<span class="scr-dev-shelf"><i class="fa-solid fa-location-dot"></i> ${esc(glass.shelf)}</span>` : `<span class="scr-dev-noshelf">${tr("من غير رف", "no shelf")}</span>`}`
+          : `<span class="scr-dev-noglass">${tr("ملوش رقم", "no glass")}</span>`;
+        return `<div class="scr-dev-row" data-dev="${d.id}">
+          <span class="scr-dev-name">${esc(d.model_name)}${d.screen_inch ? ` <em>${d.screen_inch}"</em>` : ""}</span>
+          ${tag}
+          <button type="button" class="btn btn-ghost btn-sm" data-dev-add="${d.id}"><i class="fa-solid fa-link"></i> ${tr("اربطه", "Link")}</button>
+        </div>`;
+      }).join("") || `<p class="scr-hint">${tr("مفيش جهاز بالاسم ده في الماركة", "No device by that name in this brand")}</p>`;
+      list.querySelectorAll("[data-dev-add]").forEach(btn => btn.addEventListener("click", () => {
+        const id = Number(btn.getAttribute("data-dev-add"));
+        const dev = BRW.devices.find(x => Number(x.id) === id);
+        if (dev) addToGroupPicker(dev);
+      }));
+      paintBrandPager();
+    } catch (_) {
+      list.innerHTML = "";
+    }
+  }
+
+  function paintBrandPager() {
+    const bar = document.getElementById("scrBrandPager");
+    if (!bar) return;
+    if (BRW.pages <= 1) { bar.innerHTML = ""; return; }
+    bar.innerHTML = `
+      <button type="button" class="btn btn-ghost btn-sm" data-page="${BRW.page - 1}" ${BRW.page <= 1 ? "disabled" : ""}>${tr("السابق", "Prev")}</button>
+      <span class="scr-pager-info">${BRW.page} / ${BRW.pages}</span>
+      <button type="button" class="btn btn-ghost btn-sm" data-page="${BRW.page + 1}" ${BRW.page >= BRW.pages ? "disabled" : ""}>${tr("التالي", "Next")}</button>`;
+    bar.querySelectorAll("[data-page]").forEach(b => b.addEventListener("click", () => loadBrandDevices(Number(b.getAttribute("data-page")))));
+  }
+
+  /** «اربطه» من مستعرض الماركة → الجهاز يدخل على طول في اختيار «نفس الاسكرينة» */
+  function addToGroupPicker(dev) {
+    if (!SCS.groupPicked.some(x => Number(x.id) === Number(dev.id))) {
+      SCS.groupPicked.push(dev);
+    }
+    paintGroupChips();
+    switchScrSection("groups");
+    document.getElementById("scrSecGroups")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    showToast(tr(`${dev.label} اتضاف — اختار باقي الأجهزة واضغط «دول نفس الاسكرينة»`,
+      `${dev.label} added — pick the rest then join them`));
+  }
+
   function paintBrandOptions() {
-    const dl = document.getElementById("scrBrandList");
-    if (!dl) return;
-    dl.innerHTML = (SCR.brands || []).map(b => `<option value="${esc(typeof b === "string" ? b : b.brand)}"></option>`).join("");
+    loadBrandList();
   }
 
   /* ---------- ١ إضافة جهاز ---------- */
@@ -2621,9 +2726,25 @@
 
   async function submitAddDevice(e) {
     e.preventDefault();
-    const brand = document.getElementById("scrDevBrand").value.trim();
+    let brand = document.getElementById("scrDevBrand").value.trim();
     const model = document.getElementById("scrDevModel").value.trim();
-    if (!brand || !model) return;
+    if (brand === "__new") {
+      const typed = (window.prompt(tr("اسم الماركة الجديدة؟", "New brand name?"), "") || "").trim();
+      if (!typed) return;
+      brand = typed;
+      const sel = document.getElementById("scrDevBrand");
+      if (sel) {
+        const opt = document.createElement("option");
+        opt.value = typed;
+        opt.textContent = typed;
+        sel.insertBefore(opt, sel.lastElementChild);
+        sel.value = typed;
+      }
+    }
+    if (!brand || !model) {
+      showToast(tr("اختار الماركة واكتب اسم الموديل", "Pick the brand and type the model"), true);
+      return;
+    }
     const fd = new FormData();
     fd.set("action", "save_model");
     fd.set("brand", brand);
@@ -2649,6 +2770,9 @@
       DEV_LINKS.length = 0;
       paintPickedChips("scrDevLinkChips", DEV_LINKS);
       await loadScreensMeta();
+      // الجهاز الجديد يظهر على طول في ماركته
+      BRW.brand = brand;
+      await loadBrandList();
       paintDeviceCount();
     } catch (err) {
       showToast(err.message, true);
@@ -2750,6 +2874,32 @@
     }
   }
 
+  /** اسم رقم الزجاجة = أسماء الأجهزة الحقيقية اللي عليه */
+  async function saveGlassRename() {
+    if (!SCS.shelfTarget?.glass_no) {
+      showToast(tr("اختار زجاجة من القايمة الأول", "Pick a glass from the list first"), true);
+      return;
+    }
+    const label = document.getElementById("scrGlassRename").value.trim();
+    if (!label) {
+      showToast(tr("اكتب اسم من أسماء أجهزة حقيقية", "Type a name made of real device names"), true);
+      return;
+    }
+    const fd = new FormData();
+    fd.set("action", "rename_glass");
+    fd.set("glass_no", String(SCS.shelfTarget.glass_no));
+    fd.set("label", label);
+    try {
+      const res = await apiFetch("api/screens.php", { method: "POST", body: fd });
+      showToast(res.message || tr("تم تغيير الاسم", "Name updated"));
+      loadShelfBoard();
+      loadGlasses();
+      loadBrandDevices(BRW.page);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
   /* ---------- ٥ الناقص + التصدير ---------- */
   async function loadMissingList(all) {
     const box = document.getElementById("scrMissingList");
@@ -2780,6 +2930,12 @@
 
     /* ١ إضافة جهاز */
     document.getElementById("scrAddDeviceForm")?.addEventListener("submit", submitAddDevice);
+    let brTimer = 0;
+    document.getElementById("scrBrandDeviceSearch")?.addEventListener("input", e => {
+      window.clearTimeout(brTimer);
+      const q = e.currentTarget.value.trim();
+      brTimer = window.setTimeout(() => { BRW.q = q; loadBrandDevices(1); }, 220);
+    });
     let dlTimer = 0;
     document.getElementById("scrDevLinkSearch")?.addEventListener("input", e => {
       window.clearTimeout(dlTimer);
@@ -2821,6 +2977,7 @@
       });
     });
     document.getElementById("btnSaveShelfAssign")?.addEventListener("click", saveShelfAssign);
+    document.getElementById("btnRenameGlass")?.addEventListener("click", saveGlassRename);
 
     /* ٥ الناقص */
     document.getElementById("btnMissingAll")?.addEventListener("click", e => {
