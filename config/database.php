@@ -327,6 +327,7 @@ class Database
                 device_kind TEXT NOT NULL DEFAULT 'phone',
                 image_url TEXT DEFAULT NULL,
                 image_slug TEXT DEFAULT NULL,
+                image_alt TEXT DEFAULT NULL,
                 is_active INTEGER NOT NULL DEFAULT 1,
                 created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
                 UNIQUE (brand, model_name)
@@ -460,6 +461,9 @@ class Database
                 if ($devCols && !isset($devCols['image_slug'])) {
                     $pdo->exec("ALTER TABLE device_models ADD COLUMN image_slug TEXT DEFAULT NULL");
                 }
+                if ($devCols && !isset($devCols['image_alt'])) {
+                    $pdo->exec("ALTER TABLE device_models ADD COLUMN image_alt TEXT DEFAULT NULL");
+                }
             } else {
                 $cols = [];
                 foreach ($pdo->query('SHOW COLUMNS FROM `screen_glasses`')->fetchAll() as $c) {
@@ -486,6 +490,9 @@ class Database
                 }
                 if ($devCols && !isset($devCols['image_slug'])) {
                     $pdo->exec("ALTER TABLE `device_models` ADD COLUMN `image_slug` VARCHAR(160) DEFAULT NULL");
+                }
+                if ($devCols && !isset($devCols['image_alt'])) {
+                    $pdo->exec("ALTER TABLE `device_models` ADD COLUMN `image_alt` VARCHAR(160) DEFAULT NULL");
                 }
             }
         } catch (Throwable $e) {
@@ -827,6 +834,7 @@ class Database
         };
         // الصور من كتالوج المشروع: brand|model -> slug
         $images = [];
+        $imageAlts = [];
         $catFile = APP_ROOT . '/database/names/phone_catalog.json';
         if (is_file($catFile)) {
             $cat = json_decode((string)file_get_contents($catFile), true);
@@ -838,7 +846,12 @@ class Database
                     foreach ($models as $model => $info) {
                         $slug = is_array($info) ? (string)($info['slug'] ?? '') : '';
                         if ($slug !== '') {
-                            $images[mb_strtolower($brand, 'UTF-8') . '|' . mb_strtolower((string)$model, 'UTF-8')] = $slug;
+                            $key = mb_strtolower($brand, 'UTF-8') . '|' . mb_strtolower((string)$model, 'UTF-8');
+                            $images[$key] = $slug;
+                            $alt = is_array($info) ? (string)($info['alt'] ?? '') : '';
+                            if ($alt !== '' && $alt !== $slug) {
+                                $imageAlts[$key] = $alt;
+                            }
                         }
                     }
                 }
@@ -875,8 +888,31 @@ class Database
                 $hasImg = false;
             }
             if ($hasImg) {
-                $upd = $pdo->prepare('UPDATE device_models SET image_slug = ?, image_url = ? WHERE id = ?');
-                $sel = $pdo->prepare('SELECT id, brand, model_name FROM device_models WHERE image_slug IS NULL OR image_slug = \'\'');
+                // السكيمة كمان لازم تكون فيها العمود اللي بيسجّل اللينك البديل
+                try {
+                    $pdo->query('SELECT image_alt FROM device_models LIMIT 1');
+                } catch (Throwable $e) {
+                    try {
+                        $pdo->exec("ALTER TABLE device_models ADD COLUMN image_alt VARCHAR(191) DEFAULT NULL");
+                    } catch (Throwable $e2) {
+                        // عمود موجود أو الداتابيز مش بتقبل — بنكمل بالصورة الأساسية بس
+                    }
+                }
+                $hasAlt = false;
+                try {
+                    $pdo->query('SELECT image_alt FROM device_models LIMIT 1');
+                    $hasAlt = true;
+                } catch (Throwable $e) {
+                    $hasAlt = false;
+                }
+                $upd = $hasAlt
+                    ? $pdo->prepare('UPDATE device_models SET image_slug = ?, image_url = ?, image_alt = ? WHERE id = ?')
+                    : $pdo->prepare('UPDATE device_models SET image_slug = ?, image_url = ? WHERE id = ?');
+                // بنقرأ الكل — مش الفاضي بس — عشان اللينكات القديمة الغلط تتصلّح (كانت فيها أقواس)
+                $selSql = $hasAlt
+                    ? 'SELECT id, brand, model_name, image_slug, image_url, image_alt FROM device_models'
+                    : 'SELECT id, brand, model_name, image_slug, image_url FROM device_models';
+                $sel = $pdo->prepare($selSql);
                 $sel->execute();
                 $pending = $sel->fetchAll();
                 foreach ($pending as $row) {
@@ -885,8 +921,22 @@ class Database
                         continue;
                     }
                     $slug = $images[$key];
+                    $alt = $imageAlts[$key] ?? null;
+                    $curUrl = (string)($row['image_url'] ?? '');
+                    // صورة نزّلتها بنفسك جوه المشروع؟ منلمسهاش
+                    if ($curUrl !== '' && !preg_match('#^https?://#i', $curUrl)) {
+                        continue;
+                    }
+                    $curSlug = (string)($row['image_slug'] ?? '');
+                    if ($curSlug === $slug && $curUrl !== '') {
+                        continue; // محدّثة خلاص
+                    }
                     try {
-                        $upd->execute([$slug, 'https://fdn2.gsmarena.com/vv/bigpic/' . $slug . '.jpg', (int)$row['id']]);
+                        if ($hasAlt) {
+                            $upd->execute([$slug, 'https://fdn2.gsmarena.com/vv/bigpic/' . $slug . '.jpg', $alt, (int)$row['id']]);
+                        } else {
+                            $upd->execute([$slug, 'https://fdn2.gsmarena.com/vv/bigpic/' . $slug . '.jpg', (int)$row['id']]);
+                        }
                     } catch (Throwable $e) {
                         break;
                     }
@@ -1322,6 +1372,7 @@ class Database
                 search_key TEXT NOT NULL DEFAULT '',
                 image_url TEXT DEFAULT NULL,
                 image_slug TEXT DEFAULT NULL,
+                image_alt TEXT DEFAULT NULL,
                 is_active INTEGER NOT NULL DEFAULT 1,
                 created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
                 UNIQUE (brand, model_name)

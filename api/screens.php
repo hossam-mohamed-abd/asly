@@ -961,6 +961,15 @@ function decorateScreens(PDO $pdo, array $rows): array
 }
 
 /** صورة الجهاز جاهزة للعرض: اللينك الخارجي زي ما هو، والملف المحلي بياخد مسار التطبيق */
+function deviceImageAlt($slug): string
+{
+    $slug = trim((string)$slug);
+    if ($slug === '') {
+        return '';
+    }
+    return 'https://fdn2.gsmarena.com/vv/bigpic/' . $slug . '.jpg';
+}
+
 function deviceImageUrl($url): string
 {
     $url = trim((string)$url);
@@ -1880,7 +1889,7 @@ if ($method === 'GET') {
             $where[] = 'LOWER(d.brand) = LOWER(?)';
             $params[] = $brand;
         }
-        $sql = 'SELECT d.id, d.brand, d.model_name, d.screen_inch, d.image_url, d.image_slug
+        $sql = 'SELECT d.id, d.brand, d.model_name, d.screen_inch, d.image_url, d.image_slug, d.image_alt
                 FROM device_models d WHERE ' . implode(' AND ', $where) . '
                 ORDER BY (d.model_name = ?) DESC, (d.model_name LIKE ?) DESC, d.model_name ASC
                 LIMIT ' . $limit;
@@ -1896,6 +1905,7 @@ if ($method === 'GET') {
                 'model_name' => (string)$r['model_name'],
                 'label' => labelForModel($r),
                 'image' => deviceImageUrl($r['image_url'] ?? ''),
+                'image_fallback' => deviceImageAlt($r['image_alt'] ?? ''),
                 'slug' => (string)($r['image_slug'] ?? ''),
                 'screen_inch' => $r['screen_inch'] !== null ? (float)$r['screen_inch'] : null,
             ];
@@ -1925,7 +1935,7 @@ if ($method === 'GET') {
         $countStmt = $pdo->prepare('SELECT COUNT(*) FROM device_models d WHERE ' . implode(' AND ', $where));
         $countStmt->execute($params);
         $total = (int)$countStmt->fetchColumn();
-        $stmt = $pdo->prepare('SELECT d.id, d.brand, d.model_name, d.device_kind, d.screen_inch, d.image_url, d.image_slug FROM device_models d WHERE '
+        $stmt = $pdo->prepare('SELECT d.id, d.brand, d.model_name, d.device_kind, d.screen_inch, d.image_url, d.image_slug, d.image_alt FROM device_models d WHERE '
             . implode(' AND ', $where)
             // اللي عندنا له زجاجة بيظهر الأول، وبعده الأجهزة (مش التابلت) بالاسم
             . ' ORDER BY (EXISTS (SELECT 1 FROM device_glass_map m2 WHERE m2.device_id = d.id)) DESC,'
@@ -1959,6 +1969,7 @@ if ($method === 'GET') {
                     'device_kind' => (string)($r['device_kind'] ?? 'phone'),
                     'screen_inch' => $r['screen_inch'] !== null ? (float)$r['screen_inch'] : null,
                     'image' => deviceImageUrl($r['image_url'] ?? ''),
+                    'image_fallback' => deviceImageAlt($r['image_alt'] ?? ''),
                     'slug' => (string)($r['image_slug'] ?? ''),
                     'glass_numbers' => array_map(fn($g) => $g['glass_no'], $map[(int)$r['id']] ?? []),
                     'glasses' => $map[(int)$r['id']] ?? [],

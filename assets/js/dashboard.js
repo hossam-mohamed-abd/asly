@@ -2640,10 +2640,12 @@
   /** كارت جهاز: صورة + اسم + رقمه أو «لسه ملهاش مجموعة» */
   function deviceCard(d) {
     const glass = (d.glasses || [])[0];
-    // لو الصورة مش عايزة تفتح (نت واقع أو الصورة لسه ماتنزّلتش) بنحطّ أيقونة موبايل مكانها
+    // الصورة بلينك من الكتالوج — لو اللينك مش راضي يفتح بنجرّب اللينك البديل، وبعدها أيقونة موبايل
+    const fallback = d.image_fallback || "";
     const shot = d.image
       ? `<span class="scr-dev-shot"><img class="scr-dev-img" src="${esc(d.image)}" alt="${esc(d.model_name)}" loading="lazy"
-             onerror="this.parentNode.classList.add('is-missing');this.parentNode.textContent='\\u{1F4F1}'"></span>`
+             data-fallback="${esc(fallback)}"
+             onerror="var f=this.getAttribute('data-fallback');if(f&&this.src!==f){this.src=f;this.removeAttribute('data-fallback');}else{this.parentNode.classList.add('is-missing');this.parentNode.innerHTML='<i class=\\'fa-solid fa-mobile-screen\\'></i>';}"></span>`
       : `<span class="scr-dev-shot is-missing"><i class="fa-solid fa-mobile-screen"></i></span>`;
     const badge = glass
       ? `<span class="scr-dev-shelf"><i class="fa-solid fa-location-dot"></i> ${esc(glass.shelf || tr("بدون رف", "no shelf"))} · #${glass.glass_no}</span>`
@@ -2712,7 +2714,7 @@
           <span>${res.total} ${tr("جهاز", "devices")}${res.total > rows.length ? ` · ${tr("بيظهر أول", "showing first")} ${rows.length}` : ""}</span>`;
       }
       list.innerHTML = rows.map(d => deviceCard({
-        id: d.id, brand: d.brand, model_name: d.label, image: d.image, glasses: []
+        id: d.id, brand: d.brand, model_name: d.label, image: d.image, image_fallback: d.image_fallback, glasses: []
       })).join("") || `<p class="scr-hint">${tr("مفيش جهاز بالاسم ده — جرّب جزء من الاسم", "Nothing by that name — try part of it")}</p>`;
       list.querySelectorAll("[data-dev-setglass]").forEach(btn => {
         btn.addEventListener("click", () => {

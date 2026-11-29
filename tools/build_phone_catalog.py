@@ -7,7 +7,7 @@
 
 الصورة بتتخزن كـ URL (نفس مسار GSMArena) — كده الكتالوج خفيف، والصورة بتتحمّل
 في المتصفح مرة واحدة وبتتخزن في الكاش. لو حد عايز الصور جوّه المشروع يشغّل
-tools/fetch_images.py (بيحمّل اللي يقدر عليه من الشبكة).
+tools/fetch_device_images.php (بيحمّل الصور جوّه المشروع لو حبيت).
 
 المصدر: discovered_devices.json (كتالوج GSMArena اللي بيتحدّث) — الموبيلات بس.
 
@@ -47,6 +47,29 @@ def slug_of(url: str) -> str | None:
     return m.group(1) if m else None
 
 
+# رموز مش بتنفع في اسم ملف صورة على السيرفر: بيتحوّل اللي ليها معنى وخلاص
+PLUS = 'plus'
+
+
+def fix_parens(slug: str) -> str:
+    """GSMArena بيحطّ الأقواس حرفيًا في اللينك (samsung_ch@t_220) — السيرفر مش بيقبلها.
+
+    البديل اللي بيشتغل: بنشيل القوس ونسيب اللي جواه كلمة لوحده، يعني
+    (5g) → 5g و (2017) → 2017. و + → plus و @ → a.
+    """
+    s = slug
+    s = s.replace('+', f' {PLUS} ')
+    s = s.replace('@', 'a')
+    s = s.replace('(', ' ').replace(')', ' ')
+    s = s.replace('&', ' and ')
+    # أي رمز تاني مش من حروف/أرقام/شرطة/نقطة يتحوّل لمسافة
+    s = re.sub(r'[^A-Za-z0-9._-]+', ' ', s)
+    s = s.replace('_', ' ')          # الشرطة السفلية مش مضمونة على كل السيرفرات
+    s = re.sub(r'\s+', '-', s.strip())
+    s = re.sub(r'-{2,}', '-', s)
+    return s.strip('-').lower()
+
+
 def build(source: Path) -> dict:
     rows = json.loads(source.read_text(encoding='utf-8'))
     wanted = {b.lower(): b for b in BRANDS}
@@ -59,9 +82,14 @@ def build(source: Path) -> dict:
         slug = slug_of(row.get('url', ''))
         if not name or not slug or NOT_A_PHONE.search(name) or len(name) > 70:
             continue
+        clean = fix_parens(slug)
+        if not clean:
+            continue
         out[brand].setdefault(name, {
-            'img': f'https://fdn2.gsmarena.com/vv/bigpic/{slug}.jpg',
-            'slug': slug,
+            'img': f'https://fdn2.gsmarena.com/vv/bigpic/{clean}.jpg',
+            'slug': clean,
+            # اسم الملف الأصلي على GSMArena — بنجرّبه لو الأول مافتحش
+            'alt': slug,
         })
     return {b: dict(sorted(out[b].items(), key=lambda kv: kv[0].lower())) for b in BRANDS}
 
