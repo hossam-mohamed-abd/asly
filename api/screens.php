@@ -13,7 +13,8 @@ $isAdmin = ($user['role'] ?? '') === 'admin';
 $GLOBALS['ASLY_IS_ADMIN'] = $isAdmin;
 $GLOBALS['ASLY_PDO'] = $pdo;
 $writeActions = ['save', 'adjust', 'delete', 'move', 'save_model', 'save_type', 'delete_type', 'link_devices', 'unlink_device', 'save_size', 'add_existing_size', 'delete_size',
-    'save_glass', 'delete_glass', 'assign_glass', 'unassign_glass', 'link_glass_screen'];
+    'save_glass', 'delete_glass', 'assign_glass', 'unassign_glass', 'link_glass_screen',
+    'set_qty', 'set_shelf', 'rename_glass', 'merge_glass'];
 if (in_array($action, $writeActions, true)) {
     requireAdminApi();
 }
@@ -1244,13 +1245,29 @@ function glassLabel(PDO $pdo, int $glassNo): string
     }
 }
 
-function locateDevice(PDO $pdo, string $q): array
+function locateDevice(PDO $pdo, string $q, int $onlyModelId = 0): array
 {
     $q = trim($q);
-    if ($q === '') {
+    if ($q === '' && $onlyModelId <= 0) {
         return [];
     }
     $like = '%' . $q . '%';
+    if ($onlyModelId > 0) {
+        $st = $pdo->prepare('
+            SELECT d.id, d.brand, d.model_name, m.glass_no, g.label, g.shelf_code, g.drawer_label
+            FROM device_models d
+            LEFT JOIN device_glass_map m ON m.device_id = d.id
+            LEFT JOIN screen_glasses g ON g.glass_no = m.glass_no AND g.is_active = 1
+            WHERE d.is_active = 1 AND d.id = ?
+            LIMIT 1
+        ');
+        $st->execute([$onlyModelId]);
+        $rows = [];
+        foreach ($st->fetchAll() as $r) {
+            $rows[] = locateRow($r);
+        }
+        return mergeLocateRows($rows);
+    }
     $st = $pdo->prepare('
         SELECT d.id, d.brand, d.model_name, m.glass_no, g.label, g.shelf_code, g.drawer_label
         FROM device_models d
@@ -1263,20 +1280,63 @@ function locateDevice(PDO $pdo, string $q): array
     $st->execute([$like, $like, $like, $q]);
     $rows = [];
     foreach ($st->fetchAll() as $r) {
-        $shelf = trim((string)($r['shelf_code'] ?? '') . ((string)($r['drawer_label'] ?? '') !== '' ? ' - ' . $r['drawer_label'] : ''));
-        $rows[] = [
-            'id' => (int)$r['id'],
-            'brand' => (string)$r['brand'],
-            'model_name' => (string)$r['model_name'],
-            'label' => trim($r['brand'] . ' ' . $r['model_name']),
-            'glass_no' => $r['glass_no'] !== null ? (int)$r['glass_no'] : null,
-            'glass_label' => (string)($r['label'] ?? ''),
-            'shelf' => $shelf,
-            'shelf_code' => (string)($r['shelf_code'] ?? ''),
-            'drawer_label' => (string)($r['drawer_label'] ?? ''),
-        ];
+        $rows[] = locateRow($r);
     }
-    return $rows;
+    return mergeLocateRows($rows);
+}
+
+/**
+ * سطر إجابة البحث: الجهاز نفسه هو الاسم اللي بيتعرض.
+ * الجهاز الواحد ممكن يبقى على أكتر من رقم — بنعرضه مرة واحدة بأرقامه كلها.
+ */
+function locateRow(array $r): array
+{
+    $shelf = trim((string)($r['shelf_code'] ?? '') . ((string)($r['drawer_label'] ?? '') !== '' ? ' - ' . $r['drawer_label'] : ''));
+    return [
+        'id' => (int)$r['id'],
+        'brand' => (string)$r['brand'],
+        'model_name' => (string)$r['model_name'],
+        'label' => trim($r['brand'] . ' ' . $r['model_name']),
+        'glass_no' => $r['glass_no'] !== null ? (int)$r['glass_no'] : null,
+        'glass_numbers' => $r['glass_no'] !== null ? [(int)$r['glass_no']] : [],
+        'glass_label' => (string)($r['label'] ?? ''),
+        'shelf' => $shelf,
+        'shelf_code' => (string)($r['shelf_code'] ?? ''),
+        'drawer_label' => (string)($r['drawer_label'] ?? ''),
+    ];
+}
+
+/** نفس الجهاز على أكتر من رقم = سطر واحد بأرقامه كلها */
+function mergeLocateRows(array $rows): array
+{
+    $out = [];
+    foreach ($rows as $row) {
+        $id = (int)$row['id'];
+        if (!isset($out[$id])) {
+            $out[$id] = $row;
+            continue;
+        }
+        foreach ($row['glass_numbers'] as $no) {
+            if (!in_array($no, $out[$id]['glass_numbers'], true)) {
+                $out[$id]['glass_numbers'][] = $no;
+            }
+        }
+        if ($out[$id]['shelf'] === '' && $row['shelf'] !== '') {
+            $out[$id]['shelf'] = $row['shelf'];
+            $out[$id]['shelf_code'] = $row['shelf_code'];
+            $out[$id]['drawer_label'] = $row['drawer_label'];
+            $out[$id]['glass_no'] = $row['glass_no'];
+        }
+        if ($out[$id]['glass_no'] === null) {
+            $out[$id]['glass_no'] = $row['glass_no'];
+        }
+    }
+    foreach ($out as &$row) {
+        sort($row['glass_numbers']);
+        $row['glass_count'] = count($row['glass_numbers']);
+    }
+    unset($row);
+    return array_values($out);
 }
 
 /**
@@ -1534,8 +1594,10 @@ if ($method === 'GET') {
         exit;
     }
     if ($action === 'locate') {
-        $rows = locateDevice($pdo, (string)($_GET['q'] ?? ''));
-        jsonResponse(['ok' => true, 'query' => (string)($_GET['q'] ?? ''), 'results' => $rows]);
+        $q = (string)($_GET['q'] ?? '');
+        $mid = (int)($_GET['model_id'] ?? 0);
+        $rows = locateDevice($pdo, $q, $mid);
+        jsonResponse(['ok' => true, 'query' => $q, 'model_id' => $mid, 'results' => $rows]);
     }
     if ($action === 'glass') {
         $no = (int)($_GET['no'] ?? 0);
@@ -1823,6 +1885,10 @@ if ($method === 'GET') {
 
     /** لوحة واحدة فيها كل رقم: الرف + العدد لكل نوع — الأدمن بيعدّل في مكانه */
     if ($action === 'stock_board') {
+        // لوحة الرفوف والأرقام للأدمن بس (الموظف بيشوف الرف من البحث)
+        if (!$isAdmin) {
+            jsonResponse(['ok' => false, 'error' => $en ? 'Admins only.' : 'للمدير بس.'], 403);
+        }
         $q = trim((string)($_GET['q'] ?? ''));
         $rows = [];
         $sql = '
@@ -1853,6 +1919,34 @@ if ($method === 'GET') {
         foreach ($pdo->query('SELECT m.glass_no, d.brand, d.model_name FROM device_glass_map m
                               INNER JOIN device_models d ON d.id = m.device_id AND d.is_active = 1') as $r) {
             $devs[(int)$r['glass_no']][] = labelForModel($r);
+        }
+        // أجهزة موجودة وملها توافقات: مكان لوحدها، مش متلخبطة مع الرفوف
+        $soloWhere = "d.is_active = 1 AND NOT EXISTS (
+            SELECT 1 FROM device_glass_map m
+            INNER JOIN screen_glasses g ON g.glass_no = m.glass_no AND g.is_active = 1
+            WHERE m.device_id = d.id
+        )";
+        $soloParams = [];
+        if ($q !== '') {
+            $soloWhere .= ' AND (d.brand LIKE ? OR d.model_name LIKE ?)';
+            $soloParams = ['%' . $q . '%', '%' . $q . '%'];
+        }
+        $soloTotal = 0;
+        $stc = $pdo->prepare("SELECT COUNT(*) FROM device_models d WHERE $soloWhere");
+        $stc->execute($soloParams);
+        $soloTotal = (int)$stc->fetchColumn();
+        $sts = $pdo->prepare("SELECT d.id, d.brand, d.model_name FROM device_models d
+                              WHERE $soloWhere
+                              ORDER BY d.brand ASC, d.model_name ASC
+                              LIMIT 60 OFFSET 0");
+        $sts->execute($soloParams);
+        $solo = [];
+        foreach ($sts->fetchAll() as $d) {
+            $solo[] = [
+                'device_id' => (int)$d['id'],
+                'label' => labelForModel($d),
+                'brand' => (string)$d['brand'],
+            ];
         }
         $seen = [];
         foreach ($st->fetchAll() as $r) {
@@ -1887,7 +1981,16 @@ if ($method === 'GET') {
                 $rows[$no]['total'] += $qty;
             }
         }
-        jsonResponse(['ok' => true, 'rows' => array_values($rows), 'count' => count($rows)]);
+        $list = array_values($rows);
+        usort($list, fn($a, $b) => (int)($a['glass_no'] ?? 0) <=> (int)($b['glass_no'] ?? 0));
+        jsonResponse([
+            'ok' => true,
+            'rows' => $list,
+            'count' => count($list),
+            'solo' => $solo,
+            'solo_total' => $soloTotal,
+            'group_count' => count($list),
+        ]);
     }
 
     if ($action === 'shelves') {

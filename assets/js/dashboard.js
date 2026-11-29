@@ -2548,40 +2548,81 @@
   const SCS = {
     sec: "locate",
     lastLocate: [],
+    pickedId: 0,
     groupPicked: [],
     shelfTarget: null
   };
 
   /** الموظف بيكتب اسم الجهاز → إحنا بنقولّه الرف بس. مفيش أي سعر */
-  async function paintLocateAnswer(q) {
+  async function paintLocateAnswer(q, modelId) {
     const box = document.getElementById("scrLocateAnswer");
     if (!box) return;
-    if (!q || q.trim().length < 2) {
+    if ((!q || q.trim().length < 2) && !modelId) {
       box.innerHTML = "";
       SCS.lastLocate = [];
       return;
     }
     try {
-      const res = await apiFetch(`api/screens.php?action=locate&q=${encodeURIComponent(q)}`);
+      const url = `api/screens.php?action=locate&q=${encodeURIComponent(q || "")}${modelId ? "&model_id=" + modelId : ""}`;
+      const res = await apiFetch(url);
       const rows = res.results || [];
       SCS.lastLocate = rows;
       if (!rows.length) {
         box.innerHTML = `<div class="scr-locate is-none"><i class="fa-solid fa-circle-question"></i> ${tr("مفيش جهاز بالاسم ده — جرّب اسم تاني أو شوف القائمة", "No device by that name")}</div>`;
         return;
       }
-      box.innerHTML = rows.slice(0, 6).map(r => {
+      // الاسم اللي الأدمن دُسته/اختاره هو اللي بيتعرض — لو الجهاز ده له توافق مع جهاز تاني
+      // الاسم برضه بيفضل هو، والتوافق بيتكتب تحته صغير
+      box.innerHTML = rows.slice(0, 8).map(r => {
         const place = r.shelf
           ? `<b class="scr-locate-shelf">${esc(r.shelf)}</b>`
           : `<b class="scr-locate-shelf is-empty">${tr("الرف لسه مش متحدد", "No shelf set yet")}</b>`;
-        const glass = r.glass_no ? `<span class="scr-locate-glass">#${Number(r.glass_no)}</span>` : "";
-        return `<div class="scr-locate"><i class="fa-solid fa-location-dot"></i>
+        const nums = (r.glass_numbers && r.glass_numbers.length) ? r.glass_numbers : (r.glass_no ? [r.glass_no] : []);
+        const glass = nums.length
+          ? `<span class="scr-locate-glass">${nums.map(n => "#" + Number(n)).join(" ")}</span>`
+          : `<span class="scr-locate-glass is-none">${tr("ملوش رقم", "no number")}</span>`;
+        const picked = Number(SCS.pickedId) === Number(r.id) ? " is-picked" : "";
+        return `<div class="scr-locate${picked}" data-locate-id="${r.id}">
+          <i class="fa-solid fa-location-dot"></i>
           <span class="scr-locate-name">${esc(r.label)}</span>${glass}
-          <span class="scr-locate-sep">→</span>${place}</div>`;
+          <span class="scr-locate-sep">→</span>${place}
+          <button type="button" class="btn btn-teal btn-sm" data-locate-pick="${r.id}">
+            ${tr("اختار الاسم ده", "Use this name")}
+          </button>
+        </div>`;
       }).join("");
+      box.querySelectorAll("[data-locate-pick]").forEach(btn => {
+        btn.addEventListener("click", () => pickLocate(Number(btn.getAttribute("data-locate-pick"))));
+      });
     } catch (_) {}
   }
 
 
+
+  /** الأدمن اختار جهاز بالاسم: هو اللي بيتعرض، مهما كان مربوط بأنهي توافق */
+  async function pickLocate(deviceId) {
+    SCS.pickedId = deviceId;
+    const row = (SCS.lastLocate || []).find(r => Number(r.id) === Number(deviceId));
+    const input = document.getElementById("screenModelSearch");
+    if (row && input) input.value = row.label;
+    if (row) {
+      const box = document.getElementById("scrLocateAnswer");
+      const place = row.shelf
+        ? `<b class="scr-locate-shelf">${esc(row.shelf)}</b>`
+        : `<b class="scr-locate-shelf is-empty">${tr("الرف لسه مش متحدد", "No shelf set yet")}</b>`;
+      if (box) {
+        box.innerHTML = `<div class="scr-locate is-picked">
+          <i class="fa-solid fa-location-dot"></i>
+          <span class="scr-locate-name">${esc(row.label)}</span>
+          ${(row.glass_numbers || []).map(n => `<span class="scr-locate-glass">#${Number(n)}</span>`).join(" ")}
+          <span class="scr-locate-sep">→</span>${place}
+          <span class="scr-locate-note">${tr("الاسم اللي انت اختارته هو اللي بيتعرض", "showing the name you picked")}</span>
+        </div>`;
+      }
+      // الخانة اللي تحت بتتفتح على نفس الجهاز بالاسم اللي اختاره
+      await paintLocateAnswer(row.label, deviceId);
+    }
+  }
 
   /* ============== مستعرض الأجهزة: كل ماركة لوحدها، وكل جهاز باسمه ============== */
   const BRW = { brand: "", page: 1, q: "", brandList: [], devices: [], total: 0, pages: 1 };
@@ -2846,7 +2887,10 @@
     try {
       const res = await apiFetch(`api/screens.php?action=stock_board${BRD.q ? "&q=" + encodeURIComponent(BRD.q) : ""}`);
       BRD.rows = res.rows || [];
+      BRD.solo = res.solo || [];
+      BRD.soloTotal = res.solo_total || 0;
       paintStockBoard();
+      paintSoloList();
     } catch (err) {
       box.innerHTML = "";
     }
@@ -2902,6 +2946,70 @@
     });
   }
 
+  /* أجهزة ملهاش توافقات: كل واحد سطر لوحده، وربطه برقم بيحصل من نفس السطر */
+  const SOLO = { q: "", shown: 30 };
+
+  function paintSoloList() {
+    const box = document.getElementById("scrSoloList");
+    if (!box) return;
+    const all = (BRD.solo || []).filter(d => !SOLO.q || String(d.label).toLowerCase().includes(SOLO.q.toLowerCase()));
+    const rows = all.slice(0, SOLO.shown);
+    const count = document.getElementById("scrSoloCount");
+    if (count) count.textContent = `${BRD.soloTotal || all.length} ${tr("جهاز", "devices")}`;
+    if (!rows.length) {
+      box.innerHTML = `<p class="scr-hint">${tr("كل الأجهزة ليها توافقات — مفيش حاجة هنا", "Every device has compatibility — nothing here")}</p>`;
+      const more0 = document.getElementById("scrSoloMore");
+      if (more0) more0.innerHTML = "";
+      return;
+    }
+    box.innerHTML = rows.map(d => `<div class="scr-board-row is-solo" data-solo-row="${d.device_id}">
+        <div class="scr-board-no"><i class="fa-solid fa-user"></i></div>
+        <div class="scr-board-name">
+          <strong>${esc(d.label)}</strong>
+          <span>${tr("لوحده — مفيش توافقات", "on its own — no compatibility")}</span>
+        </div>
+        <div class="scr-board-qty"><span class="scr-qty-none">${tr("مش مربوط بأي رقم", "not linked to a number")}</span></div>
+        <div class="scr-board-shelf">
+          <input type="number" min="0" step="1" class="form-control scr-shelf-input"
+                 data-solo-no="${d.device_id}" placeholder="${tr("رقم موجود", "number")}">
+        </div>
+        <div class="scr-board-total"><b>0</b><span>${tr("قطعة", "pcs")}</span></div>
+        <button type="button" class="btn btn-teal btn-sm" data-solo-save="${d.device_id}">
+          <i class="fa-solid fa-link"></i> ${tr("اربطه", "Link")}
+        </button>
+      </div>`).join("");
+    box.querySelectorAll("[data-solo-save]").forEach(btn => {
+      btn.addEventListener("click", () => linkSoloDevice(Number(btn.getAttribute("data-solo-save"))));
+    });
+    const more = document.getElementById("scrSoloMore");
+    if (more) {
+      more.innerHTML = all.length > SOLO.shown
+        ? `<button type="button" class="btn btn-ghost btn-sm" id="btnSoloMore">${tr("اعرض أكتر", "Show more")} (${all.length - SOLO.shown})</button>`
+        : "";
+      document.getElementById("btnSoloMore")?.addEventListener("click", () => {
+        SOLO.shown += 30;
+        paintSoloList();
+      });
+    }
+  }
+
+  /** جهاز لوحده: اكتب رقم موجود أو سيبها فاضية = رقم جديد، وبيتربط في نفس السطر */
+  async function linkSoloDevice(deviceId) {
+    const box = document.querySelector(`[data-solo-no="${deviceId}"]`);
+    const no = (box?.value || "").trim();
+    const fd = new FormData();
+    fd.set("action", "assign_glass");
+    fd.set("glass_no", no || "0");
+    fd.append("device_ids[]", String(deviceId));
+    try {
+      const res = await apiFetch("api/screens.php", { method: "POST", body: fd });
+      showToast(res.message || tr("تم الربط", "Linked"));
+      await loadStockBoard();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
   /** حفظ سطر واحد: العدد لكل نوع + الرف */
   async function saveBoardRow(no) {
     const row = BRD.rows.find(r => Number(r.glass_no) === no);
@@ -2951,6 +3059,11 @@
       brdTimer = window.setTimeout(() => { BRD.q = q; BRD.shown = 40; loadStockBoard(); }, 220);
     });
     document.getElementById("btnBoardRefresh")?.addEventListener("click", () => loadStockBoard());
+    document.getElementById("scrSoloSearch")?.addEventListener("input", e => {
+      SOLO.q = e.currentTarget.value.trim();
+      SOLO.shown = 30;
+      paintSoloList();
+    });
     loadStockBoard();
 
     /* ١ إضافة جهاز */
@@ -3250,6 +3363,7 @@
         SCR.currentModel = null;
         window.clearTimeout(timer);
         const q = search.value.trim();
+        SCS.pickedId = 0;
         paintLocateAnswer(q);           // الرف على طول
         timer = window.setTimeout(() => {
           if (q.length >= 1) searchScreensFree(q);

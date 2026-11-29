@@ -713,6 +713,23 @@ $jsConfig = [
             <div class="scr-pager" id="scrBoardMore"></div>
           </div>
 
+          <!-- ٢-ب · أجهزة موجودة وملها توافقات: مكان لوحدها، كل واحد مجموعة لوحده -->
+          <div class="scr-block" id="scrSoloBlock">
+            <div class="scr-block-head">
+              <h3><i class="fa-solid fa-user-tag"></i> <?= $en ? 'Devices with no compatibility — each on its own' : 'أجهزة ملهاش توافقات — كل واحد لوحده' ?></h3>
+              <span class="scr-hint"><?= $en ? 'A device with nobody else on its screen gets its own row here.' : 'أي جهاز مالوش توافقات بيقف هنا لوحده، ومش بيتلخبط مع الرفوف.' ?></span>
+            </div>
+            <div class="scr-search-row" style="margin-bottom:10px;">
+              <div class="scr-search-field">
+                <i class="fa-solid fa-magnifying-glass"></i>
+                <input type="text" id="scrSoloSearch" autocomplete="off" placeholder="<?= $en ? 'Search the device name…' : 'ابحث باسم الجهاز…' ?>">
+              </div>
+              <span class="scr-hint" id="scrSoloCount"></span>
+            </div>
+            <div class="scr-board" id="scrSoloList"></div>
+            <div class="scr-pager" id="scrSoloMore"></div>
+          </div>
+
           <!-- ٣ · الأجهزة: ماركة ← أجهزة بأسمائها -->
           <div class="scr-block">
             <div class="scr-block-head">

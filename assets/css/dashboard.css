@@ -3878,3 +3878,15 @@ html[dir="rtl"] .sidebar-edge-btn {
   font-weight: 900;
   text-align: center;
 }
+.scr-board-row.is-solo { background: #fffbeb; border-color: #fde68a; }
+.scr-board-row.is-solo .scr-board-no { color: #b45309; }
+.scr-locate.is-picked { border-color: var(--db-teal-700, #0d9297); background: #ecfdf5; }
+.scr-locate-note { font-size: 0.72rem; color: #047857; font-weight: 800; margin-inline-start: auto; }
+.scr-locate [data-locate-pick] { margin-inline-start: auto; }
+.scr-board-sep {
+  display: flex; align-items: center; gap: 8px; margin: 14px 0 8px;
+  font-size: 0.82rem; font-weight: 900; color: #b45309;
+}
+.scr-board-sep::after { content: ""; flex: 1; height: 1px; background: #fde68a; }
+.scr-locate-glass.is-none { background: #fef2f2; color: #b91c1c; }
+.scr-locate { flex-wrap: wrap; }
