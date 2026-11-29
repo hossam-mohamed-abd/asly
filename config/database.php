@@ -601,6 +601,11 @@ class Database
         }
     }
 
+    /**
+     * زرع الكتالوج بيحصل مرة واحدة بس في عمر المتجر.
+     * بعد كده الداتا بيز هي المصدر الوحيد: لو المستخدم مسح المنتجات أو الاسكرينات
+     * من اللوحة، الصفحة لازم تفضل فاضية ومفيش حاجة ترجّعها لوحدها.
+     */
     private static function seedScreenCatalog(PDO $pdo): void
     {
         try {
@@ -612,43 +617,64 @@ class Database
         if (!is_file($sqlFile)) {
             return;
         }
-        // Cheap marker: skip the whole replay once the shipped catalog is in place and intact.
+        // الماركر اتسجل خالص؟ يبقى الكتالوج سبق استورد في المتجر ده وخلاص
         try {
-            $marker = $pdo->query("SELECT setting_value FROM settings WHERE setting_key = 'screens_catalog_seeded'")->fetchColumn();
-            if ((string)$marker === '3') {
-                $models = (int)$pdo->query('SELECT COUNT(*) FROM `device_models`')->fetchColumn();
-                $screens = (int)$pdo->query('SELECT COUNT(*) FROM `screen_protectors`')->fetchColumn();
-                $types = (int)$pdo->query('SELECT COUNT(*) FROM `screen_types`')->fetchColumn();
-                if ($models >= 2000 && $screens > 0 && $types === 3) {
-                    return;
-                }
-            }
-        } catch (Throwable $e) {
-            // settings table missing: fall through to the replay
-        }
-        // already fully shipped (fresh installs come from the dump): remember it and skip the replay
-        $pricesReady = false;
-        try {
-            $haveModels = (int)$pdo->query('SELECT COUNT(*) FROM `device_models`')->fetchColumn();
-            $haveScreens = (int)$pdo->query('SELECT COUNT(*) FROM `screen_protectors`')->fetchColumn();
-            $haveTypes = (int)$pdo->query('SELECT COUNT(*) FROM `screen_types`')->fetchColumn();
-            $haveLinks = (int)$pdo->query('SELECT COUNT(*) FROM `screen_compatibility`')->fetchColumn();
-            $pricesReady = (int)$pdo->query('SELECT COUNT(*) FROM `screen_protectors` WHERE `sell_price` > 0')->fetchColumn() > 0;
-            if ($haveModels >= 2000 && $haveScreens > 0 && $haveTypes === 3 && $haveLinks > 0 && $pricesReady) {
-                self::markZeusLinks($pdo);
-                $pdo->exec("DELETE FROM settings WHERE setting_key = 'screens_catalog_seeded'");
-                $pdo->exec("INSERT INTO settings (setting_key, setting_value) VALUES ('screens_catalog_seeded', '3')");
+            $landed = (int)$pdo->query("SELECT COUNT(*) FROM settings WHERE setting_key = 'screens_catalog_seeded' AND setting_value <> ''")->fetchColumn();
+            if ($landed > 0) {
                 return;
             }
         } catch (Throwable $e) {
-            // fall through to the replay
+            return; // مفيش جدول settings: مش هنقدر نعرف، والأمان إننا منزرعش
         }
+        // الجداول اللي فيها بيانات بتتساب زي ما هي، واللي فاضية بس هي اللي بتتزرع
+        try {
+            $catalogTables = ['screen_types', 'screen_type_prices', 'device_models', 'screen_protectors', 'screen_compatibility', 'products'];
+            $allFilled = true;
+            foreach ($catalogTables as $table) {
+                if ((int)$pdo->query("SELECT COUNT(*) FROM `{$table}`")->fetchColumn() === 0) {
+                    $allFilled = false;
+                    break;
+                }
+            }
+            if ($allFilled) {
+                self::markZeusLinks($pdo);
+                self::markCatalogSeeded($pdo);
+                return;
+            }
+        } catch (Throwable $e) {
+            return;
+        }
+        // أول مرة في المتجر ده: نستورد الكتالوج اللي جاي مع النسخة
         self::retireLegacyCatalog($pdo);
+        self::replayCatalogStatements($pdo, $sqlFile);
+        self::markZeusLinks($pdo);
+        self::markCatalogSeeded($pdo);
+    }
+
+    private static function markCatalogSeeded(PDO $pdo): void
+    {
+        try {
+            $pdo->exec("DELETE FROM settings WHERE setting_key = 'screens_catalog_seeded'");
+            $pdo->exec("INSERT INTO settings (setting_key, setting_value) VALUES ('screens_catalog_seeded', '3')");
+        } catch (Throwable $e) {
+            // marker is only an optimisation
+        }
+    }
+
+    /** يقرأ ملف البيانات ويشغل جمل الكتالوج بس (منتجات/اسكرينات/موديلات/توافقات) */
+    private static function replayCatalogStatements(PDO $pdo, string $sqlFile): void
+    {
         $raw = (string)file_get_contents($sqlFile);
-        // the shipped dump is minified into one line; statements are split on ';' only
+        // نفس القاعدة: الجدول اللي فيه بيانات مبيتمسش
+        $empty = [];
+        foreach (['screen_types', 'screen_type_prices', 'device_models', 'screen_protectors', 'screen_compatibility', 'products', 'screen_glasses', 'screen_glass_links', 'device_glass_map'] as $t) {
+            try {
+                $empty[$t] = (int)$pdo->query("SELECT COUNT(*) FROM `{$t}`")->fetchColumn() === 0;
+            } catch (Throwable $e) {
+                $empty[$t] = false;
+            }
+        }
         $statements = preg_split('/;\s*/', $raw, -1, PREG_SPLIT_NO_EMPTY) ?: [];
-        $inserted = false;
-        $modelCount = (int)$pdo->query('SELECT COUNT(*) FROM `device_models`')->fetchColumn();
         $wanted = [
             'INSERT IGNORE INTO `screen_types`',
             'INSERT IGNORE INTO `screen_type_prices`',
@@ -657,6 +683,9 @@ class Database
             'INSERT IGNORE INTO `screen_compatibility`',
             'INSERT OR IGNORE INTO `screen_compatibility`',
             'INSERT IGNORE INTO `products`',
+            'INSERT IGNORE INTO `screen_glasses`',
+            'INSERT IGNORE INTO `screen_glass_links`',
+            'INSERT IGNORE INTO `device_glass_map`',
             'UPDATE `screen_protectors`',
             'UPDATE `products`',
             'SET SQL_MODE',
@@ -676,33 +705,26 @@ class Database
             if (!$ok) {
                 continue;
             }
-            if (DB_DRIVER === 'sqlite') {
-                $stmt = preg_replace('/^INSERT\s+IGNORE\s+INTO/i', 'INSERT OR IGNORE INTO', $stmt) ?: $stmt;
-                $stmt = preg_replace('/^INSERT\s+INTO/i', 'INSERT OR IGNORE INTO', $stmt) ?: $stmt;
+            // على أي جدول بتشتغل الجملة دي؟ لو فيه بيانات، سيبها
+            if (preg_match('/^(?:INSERT\s+(?:IGNORE\s+)?INTO|INSERT\s+OR\s+IGNORE\s+INTO|UPDATE)\s+`?([a-z_]+)`?/i', $stmt, $tm)) {
+                $target = strtolower($tm[1]);
+                if (isset($empty[$target]) && !$empty[$target]) {
+                    continue;
+                }
             }
-            $before = (int)$pdo->query('SELECT COUNT(*) FROM `device_models`')->fetchColumn();
+            if (DB_DRIVER === 'sqlite') {
+                $stmt = self::mysqlToSqlite($stmt);
+                if ($stmt === '') {
+                    continue;
+                }
+            }
             try {
                 $pdo->exec($stmt);
             } catch (Throwable $e) {
                 if (DB_DRIVER !== 'sqlite' && stripos($e->getMessage(), 'Duplicate') === false) {
-                    throw $e;
+                    error_log('catalog seed: ' . $e->getMessage());
                 }
             }
-            $after = (int)$pdo->query('SELECT COUNT(*) FROM `device_models`')->fetchColumn();
-            if ($after > $before) {
-                $inserted = true;
-            }
-        }
-
-        self::markZeusLinks($pdo);
-
-        try {
-            if ($inserted || $modelCount >= 2000) {
-                $pdo->exec("DELETE FROM settings WHERE setting_key = 'screens_catalog_seeded'");
-                $pdo->exec("INSERT INTO settings (setting_key, setting_value) VALUES ('screens_catalog_seeded', '3')");
-            }
-        } catch (Throwable $e) {
-            // marker is an optimisation only
         }
     }
 
@@ -759,21 +781,35 @@ class Database
     /** import database/asly_store_data.sql (catalog, glass numbers and their phones) — safe to run twice */
     public static function importScreensSeed(PDO $pdo): void
     {
+        $file = self::storeDataFile();
+        if (!is_file($file)) {
+            return;
+        }
         try {
-            $done = $pdo->query("SELECT COUNT(*) FROM settings WHERE setting_key = 'screens_seed' AND setting_value LIKE 'v2%'")->fetchColumn();
+            $done = $pdo->query("SELECT COUNT(*) FROM settings WHERE setting_key = 'screens_seed' AND setting_value LIKE 'v3%'")->fetchColumn();
             if ((int)$done > 0) {
                 return;
             }
-            // نسخة قديمة اتزرعت بترتيب أرقام مختلف: صفوف الملف بتتمسح وتتبني تاني بالأسماء
-            // (الربط اليدوي اللي المستخدم عمله بإيده مش بيتمسح)
-            $pdo->exec("DELETE FROM screen_compatibility WHERE link_type = 'sheet'");
-            $pdo->exec("DELETE FROM screen_glass_links WHERE source = 'zeus'");
-            $pdo->exec("DELETE FROM device_glass_map WHERE source = 'sheet'");
         } catch (Throwable $e) {
-            // no tables yet: the file creates them
+            // no settings table yet
         }
-        $file = self::storeDataFile();
-        if (!is_file($file)) {
+        // الدادا بيز هي المصدر: أي جدول المستخدم مسحه بيفضل فاضي، مش بيترجع من الملف
+        $guarded = [
+            'users', 'settings', 'shelves', 'contact_channels', 'products',
+            'screen_types', 'screen_type_prices', 'screen_protectors', 'screen_compatibility',
+            'screen_glasses', 'screen_glass_links', 'device_glass_map', 'device_models',
+        ];
+        $empty = [];
+        foreach ($guarded as $table) {
+            try {
+                $empty[$table] = (int)$pdo->query("SELECT COUNT(*) FROM `{$table}`")->fetchColumn() === 0;
+            } catch (Throwable $e) {
+                $empty[$table] = false;
+            }
+        }
+        // كل الجداول فيها بيانات؟ مفيش حاجة تتعمل
+        if (!in_array(true, $empty, true)) {
+            self::markDataImported($pdo);
             return;
         }
         $isSqlite = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite';
@@ -786,10 +822,18 @@ class Database
             }
             $clean[] = $line;
         }
+        $touched = [];
         foreach (preg_split('/;\s*(?=\n|$)/', implode("\n", $clean)) ?: [] as $stmt) {
             $stmt = trim($stmt);
             if ($stmt === '') {
                 continue;
+            }
+            if (!preg_match('/^(?:INSERT\s+(?:IGNORE\s+)?INTO|INSERT\s+OR\s+IGNORE\s+INTO|UPDATE)\s+`?([a-z_]+)`?/i', $stmt, $m)) {
+                continue;
+            }
+            $table = strtolower($m[1]);
+            if (!isset($empty[$table]) || !$empty[$table]) {
+                continue; // الجدول فيه بيانات: سيبها زي ما هي
             }
             if ($isSqlite) {
                 if (preg_match('/^(SET|LOCK|UNLOCK|START TRANSACTION|COMMIT)/i', $stmt)) {
@@ -802,19 +846,24 @@ class Database
             }
             try {
                 $pdo->exec($stmt);
+                $touched[$table] = true;
             } catch (PDOException $e) {
-                // a re-run must never break the shop: the rows are already there
                 if (stripos($e->getMessage(), 'already exists') === false && stripos($e->getMessage(), 'Duplicate') === false) {
-                    error_log('screens seed: ' . $e->getMessage());
+                    error_log('store data: ' . $e->getMessage());
                 }
             }
         }
+        self::markDataImported($pdo, $touched);
+    }
+
+    private static function markDataImported(PDO $pdo, array $touched = []): void
+    {
         try {
             $pdo->exec("DELETE FROM settings WHERE setting_key = 'screens_seed'");
             $pdo->prepare("INSERT INTO settings (setting_key, setting_value) VALUES ('screens_seed', ?)")
-                ->execute(['v2 glass numbers ' . date('Y-m-d')]);
+                ->execute(['v3 ' . ($touched ? implode(',', array_keys($touched)) : 'noop') . ' ' . date('Y-m-d')]);
         } catch (Throwable $e) {
-            // the marker is only an optimisation
+            // marker only
         }
     }
 
