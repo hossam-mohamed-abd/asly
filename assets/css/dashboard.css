@@ -3948,3 +3948,49 @@ html[dir="rtl"] .sidebar-edge-btn {
 }
 .scr-row.is-solo { background: #fbfdfe; border-color: #eef2f6; }
 .scr-row.is-solo .scr-td-no { color: var(--db-muted, #64748b); }
+
+/* ============================================================
+   الأجهزة: كروت فيها صورة كل موبايل — ماركة ماركة، وصفحات
+   ============================================================ */
+.scr-brand-list--inline { flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.scr-brand-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid #e6edf3; background: #fff; color: var(--db-text, #0f172a);
+  border-radius: 999px; padding: 6px 12px; font-size: 0.82rem; font-weight: 800; cursor: pointer;
+}
+.scr-brand-chip em { font-style: normal; font-size: 0.7rem; color: var(--db-muted, #64748b); }
+.scr-brand-chip.is-active { background: var(--db-teal-800, #0d9297); color: #fff; border-color: transparent; }
+.scr-brand-chip.is-active em { color: #d1faf5; }
+
+.scr-device-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 10px;
+}
+.scr-dev-card {
+  margin: 0; background: #fff; border: 1px solid #eef2f6; border-radius: 14px;
+  padding: 8px; display: flex; flex-direction: column; gap: 6px; align-items: center;
+  transition: box-shadow .15s, transform .15s;
+}
+.scr-dev-card:hover { box-shadow: 0 6px 18px rgba(13,146,151,.12); transform: translateY(-2px); }
+.scr-dev-img {
+  width: 100%; height: 118px; object-fit: contain; border-radius: 10px; background: #f8fafc;
+}
+.scr-dev-img.is-missing {
+  display: flex; align-items: center; justify-content: center;
+  color: #cbd5e1; font-size: 2rem; background: #f8fafc;
+}
+.scr-dev-card figcaption { width: 100%; text-align: center; display: flex; flex-direction: column; gap: 4px; }
+.scr-dev-card strong { font-size: 0.8rem; font-weight: 900; line-height: 1.25; }
+.scr-dev-shelf, .scr-dev-noshelf { font-size: 0.68rem; font-weight: 800; }
+.scr-dev-shelf { color: #047857; }
+.scr-dev-noshelf { color: #b45309; }
+.scr-dev-card .btn { font-size: 0.68rem; padding: 2px 6px; }
+
+.scr-pager { display: flex; align-items: center; justify-content: center; gap: 4px; flex-wrap: wrap; margin-top: 12px; }
+.scr-pager-num {
+  min-width: 32px; height: 32px; border-radius: 9px; border: 1px solid #e6edf3;
+  background: #fff; font-weight: 900; font-size: 0.8rem; cursor: pointer;
+}
+.scr-pager-num.is-active { background: var(--db-teal-800, #0d9297); color: #fff; border-color: transparent; }
+.scr-pager-gap { color: var(--db-muted, #64748b); padding: 0 2px; }

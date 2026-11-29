@@ -1849,12 +1849,55 @@ if ($method === 'GET') {
         jsonResponse(['ok' => true, 'brands' => $out, 'total' => array_sum(array_column($out, 'total'))]);
     }
 
+    /**
+     * بحث فوري في كل الأجهزة: بيرجّع الماركة والموديل والصورة.
+     * بيستخدمه مربع البحث اللي فوق في قسم الأجهزة.
+     */
+    if ($action === 'device_search') {
+        $q = trim((string)($_GET['q'] ?? ''));
+        $limit = min(120, max(10, (int)($_GET['limit'] ?? 60)));
+        if ($q === '') {
+            jsonResponse(['ok' => true, 'query' => '', 'devices' => [], 'total' => 0]);
+        }
+        $like = '%' . $q . '%';
+        $brand = trim((string)($_GET['brand'] ?? ''));
+        $where = ['d.is_active = 1', '(d.model_name LIKE ? OR d.search_key LIKE ? OR d.brand LIKE ?)'];
+        $params = [$like, mb_strtolower($q, 'UTF-8') . '%', $like];
+        if ($brand !== '') {
+            $where[] = 'LOWER(d.brand) = LOWER(?)';
+            $params[] = $brand;
+        }
+        $sql = 'SELECT d.id, d.brand, d.model_name, d.screen_inch, d.image_url, d.image_slug
+                FROM device_models d WHERE ' . implode(' AND ', $where) . '
+                ORDER BY (d.model_name = ?) DESC, (d.model_name LIKE ?) DESC, d.model_name ASC
+                LIMIT ' . $limit;
+        $params[] = $q;
+        $params[] = $q . '%';
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute($params);
+        $out = [];
+        foreach ($stmt->fetchAll() as $r) {
+            $out[] = [
+                'id' => (int)$r['id'],
+                'brand' => (string)$r['brand'],
+                'model_name' => (string)$r['model_name'],
+                'label' => labelForModel($r),
+                'image' => (string)($r['image_url'] ?? ''),
+                'slug' => (string)($r['image_slug'] ?? ''),
+                'screen_inch' => $r['screen_inch'] !== null ? (float)$r['screen_inch'] : null,
+            ];
+        }
+        $cnt = $pdo->prepare('SELECT COUNT(*) FROM device_models d WHERE ' . implode(' AND ', $where));
+        $cnt->execute(array_slice($params, 0, count($params) - 2));
+        jsonResponse(['ok' => true, 'query' => $q, 'devices' => $out, 'total' => (int)$cnt->fetchColumn()]);
+    }
+
     /** كل أجهزة ماركة واحدة، بالصفحات، وكل جهاز جاي مع رقم زجاجته ورفّه */
     if ($action === 'brand_devices') {
         $brand = trim((string)($_GET['brand'] ?? ''));
         $q = trim((string)($_GET['q'] ?? ''));
         $page = max(1, (int)($_GET['page'] ?? 1));
-        $per = min(200, max(10, (int)($_GET['per_page'] ?? 60)));
+        $per = min(120, max(12, (int)($_GET['per_page'] ?? 48)));
         if ($brand === '') {
             jsonResponse(['ok' => false, 'error' => $en ? 'Pick a brand.' : 'اختار ماركة.'], 400);
         }
@@ -1869,7 +1912,7 @@ if ($method === 'GET') {
         $countStmt = $pdo->prepare('SELECT COUNT(*) FROM device_models d WHERE ' . implode(' AND ', $where));
         $countStmt->execute($params);
         $total = (int)$countStmt->fetchColumn();
-        $stmt = $pdo->prepare('SELECT d.id, d.brand, d.model_name, d.device_kind, d.screen_inch FROM device_models d WHERE '
+        $stmt = $pdo->prepare('SELECT d.id, d.brand, d.model_name, d.device_kind, d.screen_inch, d.image_url, d.image_slug FROM device_models d WHERE '
             . implode(' AND ', $where)
             // اللي عندنا له زجاجة بيظهر الأول، وبعده الأجهزة (مش التابلت) بالاسم
             . ' ORDER BY (EXISTS (SELECT 1 FROM device_glass_map m2 WHERE m2.device_id = d.id)) DESC,'
@@ -1902,6 +1945,8 @@ if ($method === 'GET') {
                     'label' => $dev,
                     'device_kind' => (string)($r['device_kind'] ?? 'phone'),
                     'screen_inch' => $r['screen_inch'] !== null ? (float)$r['screen_inch'] : null,
+                    'image' => (string)($r['image_url'] ?? ''),
+                    'slug' => (string)($r['image_slug'] ?? ''),
                     'glass_numbers' => array_map(fn($g) => $g['glass_no'], $map[(int)$r['id']] ?? []),
                     'glasses' => $map[(int)$r['id']] ?? [],
                 ];

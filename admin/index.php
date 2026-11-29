@@ -679,7 +679,7 @@ $jsConfig = [
       <section class="tab-panel" id="tab-screens">
         <div class="screens-wrap scr-simple">
 
-          <!-- ١ · البحث: بنكتب اسم الجهاز، بنشوفه، وبنعرف رفّه -->
+          <!-- ١ · البحث الشامل: أي جهاز في أي ماركة — وبيوريك صوته ورفّه -->
           <div class="scr-hero scr-locator">
             <div class="scr-hero-head">
               <h2><i class="fa-solid fa-location-dot"></i> <?= $en ? 'Device name → shelf' : 'اسم الجهاز → رفّه' ?></h2>
@@ -733,26 +733,26 @@ $jsConfig = [
             <div class="scr-pager" id="scrSoloMore"></div>
           </div>
 
-          <!-- ٣ · الأجهزة: ماركة ← أجهزتها كلها -->
+          <!-- ٢ · الأجهزة: كل الماركات وأسماؤها وصورها — بحث + صفحات -->
           <div class="scr-block">
             <div class="scr-block-head">
-              <h3><i class="fa-solid fa-mobile-screen"></i> <?= $en ? 'Devices — all brands, all names' : 'الأجهزة — كل الماركات وكل أسمائها' ?></h3>
-              <span class="scr-hint"><?= $en ? 'Pick a brand, then scroll its devices or search inside it.' : 'اختار ماركة، وبعدين اتفرج على أجهزتها أو ابحث جواها.' ?></span>
+              <h3><i class="fa-solid fa-mobile-screen"></i> <?= $en ? 'Devices — every brand, every name, with its photo' : 'الأجهزة — كل الماركات وكل أسمائها وصورها' ?></h3>
+              <span class="scr-hint" id="scrDevCount"></span>
             </div>
-            <div class="scr-brand-browser">
-              <div class="scr-brand-list" id="scrBrandList"></div>
-              <div class="scr-brand-panel">
-                <div class="scr-search-row" style="margin-bottom:8px;">
-                  <div class="scr-search-field">
-                    <i class="fa-solid fa-magnifying-glass"></i>
-                    <input type="text" id="scrBrandDeviceSearch" autocomplete="off" placeholder="<?= $en ? 'Search inside the brand… (A15, C53)' : 'ابحث جوه الماركة… (A15، C53)' ?>">
-                  </div>
-                </div>
-                <div class="scr-brand-head" id="scrBrandHead"></div>
-                <div class="scr-brand-devices" id="scrBrandDevices"></div>
-                <div class="scr-pager" id="scrBrandPager"></div>
+
+            <div class="scr-search-row" style="margin-bottom:10px;">
+              <div class="scr-search-field">
+                <i class="fa-solid fa-magnifying-glass"></i>
+                <input type="text" id="scrDeviceSearch" autocomplete="off" placeholder="<?= $en ? 'Search any device in any brand — A15, Pova 7, Xperia 1, iPhone 16…' : 'ابحث عن أي جهاز في أي ماركة — A15، Pova 7، Xperia 1، iPhone 16…' ?>">
+                <button type="button" id="btnDeviceSearchClear"><i class="fa-solid fa-xmark"></i></button>
               </div>
             </div>
+
+            <div class="scr-brand-list scr-brand-list--inline" id="scrBrandList"></div>
+
+            <div class="scr-brand-head" id="scrBrandHead"></div>
+            <div class="scr-device-grid" id="scrBrandDevices"></div>
+            <div class="scr-pager" id="scrBrandPager"></div>
 
             <form id="scrAddDeviceForm" class="scr-add-inline">
               <strong><i class="fa-solid fa-plus"></i> <?= $en ? 'Add a device name' : 'ضيف اسم جهاز' ?></strong>
@@ -764,13 +764,12 @@ $jsConfig = [
                 <button type="submit" class="btn btn-teal"><i class="fa-solid fa-plus"></i> <?= $en ? 'Add' : 'أضف' ?></button>
               </div>
               <p class="scr-hint"><?= $en ? 'A new name gets its own number automatically, so you can put a shelf on it right away.' : 'أي اسم جديد بياخد رقم لوحده على طول، فتقدر تحطّله رف من ساعتها.' ?></p>
-              <p class="scr-hint" id="scrDevCount"></p>
             </form>
 
             <form id="scrAddBrandForm" class="scr-add-inline">
               <strong><i class="fa-solid fa-tags"></i> <?= $en ? 'Add a brand' : 'ضيف ماركة' ?></strong>
               <div class="scr-add-fields">
-                <input type="text" name="brand" id="scrBrandNew" class="form-control" required placeholder="<?= $en ? 'Brand name — Zeuscom, Nothing…' : 'اسم الماركة — زيوسكوم، ناثينج…' ?>">
+                <input type="text" name="brand" id="scrBrandNew" class="form-control" required placeholder="<?= $en ? 'Brand name…' : 'اسم الماركة…' ?>">
                 <button type="submit" class="btn btn-ghost"><i class="fa-solid fa-plus"></i> <?= $en ? 'Add brand' : 'ضيف الماركة' ?></button>
               </div>
             </form>

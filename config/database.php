@@ -325,6 +325,8 @@ class Database
                 width_mm REAL DEFAULT NULL,
                 height_mm REAL DEFAULT NULL,
                 device_kind TEXT NOT NULL DEFAULT 'phone',
+                image_url TEXT DEFAULT NULL,
+                image_slug TEXT DEFAULT NULL,
                 is_active INTEGER NOT NULL DEFAULT 1,
                 created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
                 UNIQUE (brand, model_name)
@@ -448,6 +450,16 @@ class Database
                 if (!isset($cols['total_qty'])) {
                     $pdo->exec("ALTER TABLE screen_glasses ADD COLUMN total_qty INTEGER NOT NULL DEFAULT 0");
                 }
+                $devCols = [];
+                foreach ($pdo->query('PRAGMA table_info(device_models)')->fetchAll() as $c) {
+                    $devCols[$c['name']] = true;
+                }
+                if ($devCols && !isset($devCols['image_url'])) {
+                    $pdo->exec("ALTER TABLE device_models ADD COLUMN image_url TEXT DEFAULT NULL");
+                }
+                if ($devCols && !isset($devCols['image_slug'])) {
+                    $pdo->exec("ALTER TABLE device_models ADD COLUMN image_slug TEXT DEFAULT NULL");
+                }
             } else {
                 $cols = [];
                 foreach ($pdo->query('SHOW COLUMNS FROM `screen_glasses`')->fetchAll() as $c) {
@@ -464,6 +476,16 @@ class Database
                 }
                 if (!isset($cols['total_qty'])) {
                     $pdo->exec("ALTER TABLE `screen_glasses` ADD COLUMN `total_qty` INT NOT NULL DEFAULT 0 AFTER `drawer_label`");
+                }
+                $devCols = [];
+                foreach ($pdo->query('SHOW COLUMNS FROM `device_models`')->fetchAll() as $c) {
+                    $devCols[$c['Field']] = true;
+                }
+                if ($devCols && !isset($devCols['image_url'])) {
+                    $pdo->exec("ALTER TABLE `device_models` ADD COLUMN `image_url` VARCHAR(255) DEFAULT NULL");
+                }
+                if ($devCols && !isset($devCols['image_slug'])) {
+                    $pdo->exec("ALTER TABLE `device_models` ADD COLUMN `image_slug` VARCHAR(160) DEFAULT NULL");
                 }
             }
         } catch (Throwable $e) {
@@ -803,6 +825,25 @@ class Database
                 error_log('device names seed: ' . $e->getMessage());
             }
         };
+        // الصور من كتالوج المشروع: brand|model -> slug
+        $images = [];
+        $catFile = APP_ROOT . '/database/names/phone_catalog.json';
+        if (is_file($catFile)) {
+            $cat = json_decode((string)file_get_contents($catFile), true);
+            if (is_array($cat)) {
+                foreach ($cat as $brand => $models) {
+                    if (!is_array($models)) {
+                        continue;
+                    }
+                    foreach ($models as $model => $info) {
+                        $slug = is_array($info) ? (string)($info['slug'] ?? '') : '';
+                        if ($slug !== '') {
+                            $images[mb_strtolower($brand, 'UTF-8') . '|' . mb_strtolower((string)$model, 'UTF-8')] = $slug;
+                        }
+                    }
+                }
+            }
+        }
         foreach ($lines as $line) {
             if ($line !== '' && $line[0] === '#') {
                 continue;
@@ -823,6 +864,35 @@ class Database
             }
         }
         $flush($batch);
+
+        // ٢) تثبيت الصور على الأسماء اللي اتزرعت (مرة واحدة كل إصدار كتالوج)
+        if ($images) {
+            $hasImg = false;
+            try {
+                $pdo->query('SELECT image_slug FROM device_models LIMIT 1');
+                $hasImg = true;
+            } catch (Throwable $e) {
+                $hasImg = false;
+            }
+            if ($hasImg) {
+                $upd = $pdo->prepare('UPDATE device_models SET image_slug = ?, image_url = ? WHERE id = ?');
+                $sel = $pdo->prepare('SELECT id, brand, model_name FROM device_models WHERE image_slug IS NULL OR image_slug = \'\'');
+                $sel->execute();
+                $pending = $sel->fetchAll();
+                foreach ($pending as $row) {
+                    $key = mb_strtolower((string)$row['brand'], 'UTF-8') . '|' . mb_strtolower((string)$row['model_name'], 'UTF-8');
+                    if (!isset($images[$key])) {
+                        continue;
+                    }
+                    $slug = $images[$key];
+                    try {
+                        $upd->execute([$slug, 'https://fdn2.gsmarena.com/vv/bigpic/' . $slug . '.jpg', (int)$row['id']]);
+                    } catch (Throwable $e) {
+                        break;
+                    }
+                }
+            }
+        }
 
         try {
             $pdo->exec("DELETE FROM settings WHERE setting_key = 'device_names_version'");
@@ -1250,6 +1320,8 @@ class Database
                 model_name TEXT NOT NULL,
                 model_name_ar TEXT DEFAULT NULL,
                 search_key TEXT NOT NULL DEFAULT '',
+                image_url TEXT DEFAULT NULL,
+                image_slug TEXT DEFAULT NULL,
                 is_active INTEGER NOT NULL DEFAULT 1,
                 created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
                 UNIQUE (brand, model_name)
