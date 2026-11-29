@@ -61,12 +61,7 @@ function deviceImageFetch(string $slug, string $alt = ''): array
         return ['path' => null, 'slug' => $slug, 'fetched' => false];
     }
 
-    $candidates = [];
-    foreach ([$slug, deviceImageSafeSlug($alt)] as $s) {
-        if ($s !== '' && !in_array($s, $candidates, true)) {
-            $candidates[] = $s;
-        }
-    }
+    $candidates = deviceImageCandidates($slug, $alt);
     foreach ($candidates as $cand) {
         $bytes = deviceImageDownload($cand);
         if ($bytes !== null) {
@@ -79,6 +74,26 @@ function deviceImageFetch(string $slug, string $alt = ''): array
 
     @file_put_contents($marker, (string)time());
     return ['path' => null, 'slug' => $slug, 'fetched' => false];
+}
+
+/**
+ * أسماء الملفات اللي بنجرّبها على GSMArena بالترتيب.
+ * الصور القديمة عندهم بالشرطة السفلية (samsung_a100) والجديدة بالشرطة (samsung-a100)
+ * واسم الملف مش دايمًا نفس اسم الصفحة — فبنجرّب كل الصيغ المعقولة مرة واحدة وبنخزّن النتيجة.
+ */
+function deviceImageCandidates(string $slug, string $alt = ''): array
+{
+    $slug = deviceImageSafeSlug($slug);
+    $altSafe = deviceImageSafeSlug($alt);
+    $rawAlt = preg_replace('/[^A-Za-z0-9._-]+/', '_', trim($alt)) ?? '';
+    $out = [];
+    foreach ([$slug, $altSafe, str_replace('-', '_', $slug), trim($rawAlt, '_.')] as $c) {
+        $c = strtolower(trim((string)$c));
+        if ($c !== '' && !in_array($c, $out, true)) {
+            $out[] = $c;
+        }
+    }
+    return array_slice($out, 0, 4);
 }
 
 /** يجيب بايتات الصورة من GSMArena (الفولدر الكبير أول، وبعده الوسط) */

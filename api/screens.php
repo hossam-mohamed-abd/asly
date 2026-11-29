@@ -1923,7 +1923,6 @@ if ($method === 'GET') {
                 'model_name' => (string)$r['model_name'],
                 'label' => labelForModel($r),
                 'image' => deviceImageSrc($r),
-                'image_fallback' => deviceImageUrl($r['image_url'] ?? ''),
                 'slug' => (string)($r['image_slug'] ?? ''),
                 'screen_inch' => $r['screen_inch'] !== null ? (float)$r['screen_inch'] : null,
             ];
@@ -1987,8 +1986,7 @@ if ($method === 'GET') {
                     'device_kind' => (string)($r['device_kind'] ?? 'phone'),
                     'screen_inch' => $r['screen_inch'] !== null ? (float)$r['screen_inch'] : null,
                     'image' => deviceImageSrc($r),
-                    'image_fallback' => deviceImageUrl($r['image_url'] ?? ''),
-                    'slug' => (string)($r['image_slug'] ?? ''),
+                        'slug' => (string)($r['image_slug'] ?? ''),
                     'glass_numbers' => array_map(fn($g) => $g['glass_no'], $map[(int)$r['id']] ?? []),
                     'glasses' => $map[(int)$r['id']] ?? [],
                 ];

@@ -70,7 +70,43 @@ def fix_parens(slug: str) -> str:
     return s.strip('-').lower()
 
 
-def build(source: Path) -> dict:
+def page_key(url: str) -> str:
+    """هوية صفحة الجهاز على GSMArena — نفس الجزء اللي قبل رقم الصفحة."""
+    m = re.search(r'gsmarena\.com/([^/]+?)-\d+\.php', url or '')
+    return m.group(1).lower() if m else ''
+
+
+def real_image_names(known_dir: Path | None) -> tuple[dict[str, str], set[str]]:
+    """أسماء ملفات الصور الحقيقية من سكرابر GSMArena — أحسن من التخمين.
+
+    GSMArena بيسمّي الصورة باسم مختلف عن صفحة الجهاز (apple_iphone_7 → apple-iphone-7r4.jpg)،
+    فبناخد الاسم الحقيقي من أي داتاسِت فيه الصور نفسها، مربوط بصفحة الجهاز نفسها.
+    """
+    out: dict[str, str] = {}
+    if known_dir is None or not known_dir.is_dir():
+        return out, set()
+    for f in known_dir.glob('*/*.json'):
+        if f.name == 'index.json':
+            continue
+        try:
+            d = json.loads(f.read_text(encoding='utf-8'))
+        except Exception:
+            continue
+        big = [u for u in (d.get('images') or []) if '/vv/bigpic/' in u]
+        if not big:
+            continue
+        m = re.search(r'/vv/bigpic/([^/]+?)\.jpg$', big[0])
+        if not m:
+            continue
+        key = page_key(str(d.get('url') or ''))
+        if key:
+            out[key] = m.group(1)
+    names = set(out.values())
+    return out, names
+
+
+def build(source: Path, known: dict[tuple[str, str], str] | None = None,
+          real_keys: set[str] | None = None) -> dict:
     rows = json.loads(source.read_text(encoding='utf-8'))
     wanted = {b.lower(): b for b in BRANDS}
     out: dict[str, dict[str, dict]] = {b: {} for b in BRANDS}
@@ -85,11 +121,17 @@ def build(source: Path) -> dict:
         clean = fix_parens(slug)
         if not clean:
             continue
+        real = (known or {}).get(page_key(row.get('url', '')), '')
+        real = fix_parens(real) if real else ''
+        exact = bool(real)
+        # مش مؤكد؟ بنجرّب الصيغة الحديثة (بالشرطة) والقديمة (بالشرطة السفلية) في image.php
+        final = real or clean
         out[brand].setdefault(name, {
-            'img': f'https://fdn2.gsmarena.com/vv/bigpic/{clean}.jpg',
-            'slug': clean,
-            # اسم الملف الأصلي على GSMArena — بنجرّبه لو الأول مافتحش
+            'img': f'https://fdn2.gsmarena.com/vv/bigpic/{final}.jpg',
+            'slug': final,
+            # الاسم الأصلي على GSMArena (بشرطة سفلية أو أقواس) — بنجرّبه لو الأول مافتحش
             'alt': slug,
+            **({'exact': True} if exact else {}),
         })
     return {b: dict(sorted(out[b].items(), key=lambda kv: kv[0].lower())) for b in BRANDS}
 
@@ -98,11 +140,16 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument('--source', default='/tmp/gsm_arena-main/discovered_devices.json')
     ap.add_argument('--out', default=str(ROOT / 'database' / 'names' / 'phone_catalog.json'))
+    ap.add_argument('--known', default='/tmp/sk/gsmarena-scraper-main/data',
+                    help='فولدر فيه JSON لكل جهاز (فيه اسم صورة GSMArena الحقيقي)')
     args = ap.parse_args()
-    data = build(Path(args.source))
+    known, real_keys = real_image_names(Path(args.known)) if args.known else ({}, set())
+    print(f'أسماء صور حقيقية: {len(known)} صفحة · {len(real_keys)} اسم ملف')
+    data = build(Path(args.source), known, real_keys)
     Path(args.out).write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     total = sum(len(v) for v in data.values())
-    print(f'{args.out}: {total} موديل')
+    exact = sum(1 for v in data.values() for i in v.values() if i.get('exact'))
+    print(f'{args.out}: {total} موديل · صور مؤكدة: {exact} ({exact * 100 // max(1, total)}%)')
     for b in BRANDS:
         print(f'  {b:10s} {len(data[b])}')
 
