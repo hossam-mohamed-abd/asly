@@ -12,9 +12,233 @@ $en = isEn();
 $isAdmin = ($user['role'] ?? '') === 'admin';
 $GLOBALS['ASLY_IS_ADMIN'] = $isAdmin;
 $GLOBALS['ASLY_PDO'] = $pdo;
-$writeActions = ['save', 'adjust', 'delete', 'move', 'save_model', 'save_type', 'delete_type', 'link_devices', 'unlink_device', 'save_size', 'add_existing_size', 'delete_size'];
+$writeActions = ['save', 'adjust', 'delete', 'move', 'save_model', 'save_type', 'delete_type', 'link_devices', 'unlink_device', 'save_size', 'add_existing_size', 'delete_size',
+    'save_glass', 'delete_glass', 'assign_glass', 'unassign_glass', 'link_glass_screen'];
 if (in_array($action, $writeActions, true)) {
     requireAdminApi();
+}
+
+/* ------------------------------------------------------- glass numbers ("رقم الزجاجة") */
+
+/** one glass number with everything attached to it */
+function glassDetail(PDO $pdo, int $glassNo): ?array
+{
+    $st = $pdo->prepare('SELECT * FROM screen_glasses WHERE glass_no = ? LIMIT 1');
+    $st->execute([$glassNo]);
+    $g = $st->fetch();
+    if (!$g) {
+        return null;
+    }
+    $prot = $pdo->prepare('
+        SELECT s.id, s.barcode, s.type_slug, s.sell_price, s.quantity, s.width_mm, s.height_mm, s.shelf_code
+        FROM screen_glass_links l
+        INNER JOIN screen_protectors s ON s.id = l.screen_id
+        WHERE l.glass_no = ? AND s.is_active = 1
+        ORDER BY s.sell_price ASC
+    ');
+    $prot->execute([$glassNo]);
+    $protectors = [];
+    $typeLabels = [];
+    foreach (screenTypes($pdo) as $t) {
+        $typeLabels[$t['slug']] = typeLabel($t, false);
+    }
+    foreach ($prot->fetchAll() as $p) {
+        $protectors[] = [
+            'id' => (int)$p['id'],
+            'barcode' => (string)$p['barcode'],
+            'type_slug' => (string)$p['type_slug'],
+            'type_label' => $typeLabels[$p['type_slug']] ?? $p['type_slug'],
+            'sell_price' => (float)$p['sell_price'],
+            'quantity' => (int)$p['quantity'],
+        ];
+    }
+    $dev = $pdo->prepare('
+        SELECT d.id, d.brand, d.model_name
+        FROM device_glass_map m
+        INNER JOIN device_models d ON d.id = m.device_id
+        WHERE m.glass_no = ? AND d.is_active = 1
+        ORDER BY d.brand ASC, d.model_name ASC
+    ');
+    $dev->execute([$glassNo]);
+    $devices = [];
+    foreach ($dev->fetchAll() as $d) {
+        $devices[] = [
+            'id' => (int)$d['id'],
+            'brand' => (string)$d['brand'],
+            'model_name' => (string)$d['model_name'],
+            'label' => labelForModel($d),
+        ];
+    }
+    return [
+        'glass_no' => (int)$g['glass_no'],
+        'label' => (string)($g['label'] ?? ''),
+        'width_mm' => $g['width_mm'] !== null ? round((float)$g['width_mm'], 2) : null,
+        'height_mm' => $g['height_mm'] !== null ? round((float)$g['height_mm'], 2) : null,
+        'diag_inch' => $g['diag_inch'] !== null ? round((float)$g['diag_inch'], 2) : null,
+        'notes' => (string)($g['notes'] ?? ''),
+        'protectors' => $protectors,
+        'devices' => $devices,
+        'device_count' => count($devices),
+    ];
+}
+
+/** every glass number, searchable by number, label or by a phone linked to it */
+function glassList(PDO $pdo, string $q = '', int $limit = 400): array
+{
+    $params = [];
+    $sql = 'SELECT * FROM screen_glasses WHERE is_active = 1';
+    if ($q !== '') {
+        $like = '%' . $q . '%';
+        $sql .= ' AND (CAST(glass_no AS CHAR) LIKE ? OR label LIKE ? OR notes LIKE ?
+                  OR glass_no IN (
+                     SELECT m.glass_no FROM device_glass_map m
+                     INNER JOIN device_models d ON d.id = m.device_id
+                     WHERE d.brand LIKE ? OR d.model_name LIKE ?
+                  ))';
+        array_push($params, $like, $like, $like, $like, $like);
+    }
+    $sql .= ' ORDER BY glass_no ASC LIMIT ' . max(1, $limit);
+    $st = $pdo->prepare($sql);
+    $st->execute($params);
+    $rows = $st->fetchAll();
+    if (!$rows) {
+        return [];
+    }
+    $nos = array_map(fn($r) => (int)$r['glass_no'], $rows);
+    $in = implode(',', $nos);
+
+    $counts = [];
+    foreach ($pdo->query("SELECT glass_no, COUNT(*) c FROM device_glass_map WHERE glass_no IN ($in) GROUP BY glass_no") as $r) {
+        $counts[(int)$r['glass_no']] = (int)$r['c'];
+    }
+    // the first few phones, so the list reads like the shop's notebook
+    $names = [];
+    foreach ($pdo->query("
+        SELECT m.glass_no, d.brand, d.model_name
+        FROM device_glass_map m
+        INNER JOIN device_models d ON d.id = m.device_id
+        WHERE m.glass_no IN ($in) AND d.is_active = 1
+        ORDER BY d.brand ASC, d.model_name ASC
+    ") as $r) {
+        $names[(int)$r['glass_no']][] = labelForModel($r);
+    }
+    $prices = [];
+    foreach ($pdo->query("
+        SELECT l.glass_no, MIN(s.sell_price) price, COUNT(*) n, COALESCE(SUM(s.quantity), 0) qty
+        FROM screen_glass_links l
+        INNER JOIN screen_protectors s ON s.id = l.screen_id AND s.is_active = 1
+        WHERE l.glass_no IN ($in)
+        GROUP BY l.glass_no
+    ") as $r) {
+        $prices[(int)$r['glass_no']] = $r;
+    }
+    $out = [];
+    foreach ($rows as $r) {
+        $no = (int)$r['glass_no'];
+        $phones = $names[$no] ?? [];
+        $out[] = [
+            'glass_no' => $no,
+            'label' => (string)($r['label'] ?? ''),
+            'width_mm' => $r['width_mm'] !== null ? round((float)$r['width_mm'], 2) : null,
+            'height_mm' => $r['height_mm'] !== null ? round((float)$r['height_mm'], 2) : null,
+            'diag_inch' => $r['diag_inch'] !== null ? round((float)$r['diag_inch'], 2) : null,
+            'device_count' => $counts[$no] ?? 0,
+            'examples' => array_slice($phones, 0, 3),
+            'protector_count' => isset($prices[$no]) ? (int)$prices[$no]['n'] : 0,
+            'from_price' => isset($prices[$no]) ? (float)$prices[$no]['price'] : null,
+            'quantity' => isset($prices[$no]) ? (int)$prices[$no]['qty'] : 0,
+        ];
+    }
+    return $out;
+}
+
+/** the numbers this device already has (a phone can share more than one glass) */
+function deviceGlassNumbers(PDO $pdo, int $deviceId): array
+{
+    if ($deviceId <= 0) {
+        return [];
+    }
+    try {
+        $st = $pdo->prepare('SELECT glass_no FROM device_glass_map WHERE device_id = ? ORDER BY glass_no');
+        $st->execute([$deviceId]);
+        return array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN));
+    } catch (Throwable $e) {
+        return [];
+    }
+}
+
+/** the next free number: numbers are never reused, so a number always means one glass */
+function nextGlassNumber(PDO $pdo): int
+{
+    try {
+        return (int)$pdo->query('SELECT COALESCE(MAX(glass_no), 0) + 1 FROM screen_glasses')->fetchColumn();
+    } catch (Throwable $e) {
+        return 1;
+    }
+}
+
+/** put the device on a glass number (and, when the glass is stocked, on the protectors of that number) */
+function attachDeviceToGlass(PDO $pdo, int $deviceId, int $glassNo, string $source = 'manual'): int
+{
+    if ($deviceId <= 0 || $glassNo <= 0) {
+        return 0;
+    }
+    $sqlite = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite';
+    $insert = $sqlite
+        ? 'INSERT OR IGNORE INTO device_glass_map (device_id, glass_no, source) VALUES (?, ?, ?)'
+        : 'INSERT IGNORE INTO device_glass_map (device_id, glass_no, source) VALUES (?, ?, ?)';
+    $pdo->prepare($insert)->execute([$deviceId, $glassNo, $source]);
+
+    // every protector that carries this number now fits this device
+    $linked = 0;
+    $screens = $pdo->prepare('SELECT screen_id FROM screen_glass_links WHERE glass_no = ?');
+    $screens->execute([$glassNo]);
+    $ins = $pdo->prepare($sqlite
+        ? 'INSERT OR IGNORE INTO screen_compatibility (screen_id, model_id, link_type) VALUES (?, ?, ?)'
+        : 'INSERT IGNORE INTO screen_compatibility (screen_id, model_id, link_type) VALUES (?, ?, ?)');
+    foreach ($screens->fetchAll(PDO::FETCH_COLUMN) as $sid) {
+        $before = $pdo->prepare('SELECT COUNT(*) FROM screen_compatibility WHERE screen_id = ? AND model_id = ?');
+        $before->execute([(int)$sid, $deviceId]);
+        $had = (int)$before->fetchColumn() > 0;
+        $ins->execute([(int)$sid, $deviceId, 'glass']);
+        if (!$had) {
+            $linked++;
+        }
+    }
+    return $linked;
+}
+
+/** the same model under another name (a phone re-added by hand) inherits the number */
+function inheritGlassByModelName(PDO $pdo, int $deviceId, string $brand, string $modelName): array
+{
+    $st = $pdo->prepare('
+        SELECT DISTINCT m.glass_no
+        FROM device_glass_map m
+        INNER JOIN device_models d ON d.id = m.device_id
+        WHERE d.id <> ? AND d.brand = ? AND d.model_name = ?
+    ');
+    $st->execute([$deviceId, $brand, $modelName]);
+    $numbers = array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN));
+    $linked = 0;
+    foreach ($numbers as $no) {
+        $linked += attachDeviceToGlass($pdo, $deviceId, $no, 'sheet');
+    }
+    return $numbers;
+}
+
+/** the compatibilities we already know for a model name (used to warn before creating a duplicate) */
+function glassNumbersForName(PDO $pdo, string $brand, string $modelName): array
+{
+    $st = $pdo->prepare('
+        SELECT DISTINCT g.glass_no, g.label
+        FROM screen_glasses g
+        INNER JOIN device_glass_map m ON m.glass_no = g.glass_no
+        INNER JOIN device_models d ON d.id = m.device_id
+        WHERE d.brand = ? AND d.model_name = ?
+        ORDER BY g.glass_no
+    ');
+    $st->execute([$brand, $modelName]);
+    return $st->fetchAll();
 }
 
 /* ------------------------------------------------------------------ helpers */
@@ -373,7 +597,25 @@ function searchModels(PDO $pdo, string $q, int $limit = 20): array
             'label' => \trim($m['brand'] . ' ' . $m['model_name']),
             'screen_inch' => $m['screen_inch'] !== null ? (float)$m['screen_inch'] : null,
             'score' => \round((float)$row['score'], 3),
+            'glass_numbers' => [],
         ];
+    }
+    // one query for every number on the page
+    $ids = array_map(fn($x) => (int)$x['id'], $out);
+    if ($ids) {
+        try {
+            $map = [];
+            $in = implode(',', $ids);
+            foreach ($pdo->query("SELECT device_id, glass_no FROM device_glass_map WHERE device_id IN ($in) ORDER BY glass_no") as $r) {
+                $map[(int)$r['device_id']][] = (int)$r['glass_no'];
+            }
+            foreach ($out as &$hit) {
+                $hit['glass_numbers'] = $map[$hit['id']] ?? [];
+            }
+            unset($hit);
+        } catch (Throwable $e) {
+            // the glass tables are optional until the seed is imported
+        }
     }
     return $out;
 }
@@ -614,6 +856,18 @@ function screenGroupKey(array $row): string
  */
 function groupScreenRows(PDO $pdo, array $rows, bool $en, ?array $matchedModel = null): array
 {
+    // the numbers of these protectors, so every card can show its number
+    $glassNo = [];
+    if ($rows) {
+        try {
+            $in = implode(',', array_map(fn($r) => (int)$r['id'], $rows));
+            foreach ($pdo->query("SELECT screen_id, glass_no FROM screen_glass_links WHERE screen_id IN ($in) ORDER BY glass_no") as $r) {
+                $glassNo[(int)$r['screen_id']] = (int)$r['glass_no'];
+            }
+        } catch (Throwable $e) {
+            $glassNo = [];
+        }
+    }
     $bySize = [];
     foreach ($rows as $row) {
         $key = screenGroupKey($row);
@@ -731,6 +985,7 @@ function groupScreenRows(PDO $pdo, array $rows, bool $en, ?array $matchedModel =
                 ? (string)array_key_first($brands)
                 : ($models[0]['label'] ?? $group['size_label']);
         }
+        $card['glass_no'] = $glassNo[(int)$first['id']] ?? ($glassNo[(int)($types[0]['id'] ?? 0)] ?? null);
         $card['quantity'] = array_sum(array_map(fn($t) => (int)$t['quantity'], $types));
         $card['is_low'] = $anyLow;
         $card['is_out'] = !$anyStock;
@@ -853,6 +1108,27 @@ if ($method === 'GET') {
     }
 
     /** free-text search: any spelling, order, typo or Arabic transliteration finds the device */
+    /** the numbered glasses: every number, its protectors and its phones */
+    if ($action === 'glasses') {
+        $q = trim((string)($_GET['q'] ?? ''));
+        $list = glassList($pdo, $q, 400);
+        jsonResponse([
+            'ok' => true,
+            'glasses' => $list,
+            'total' => count($list),
+            'next_no' => nextGlassNumber($pdo),
+        ]);
+    }
+
+    if ($action === 'glass') {
+        $no = (int)($_GET['no'] ?? 0);
+        $glass = glassDetail($pdo, $no);
+        if (!$glass) {
+            jsonResponse(['ok' => false, 'error' => $en ? 'No glass with this number.' : 'مفيش زجاجة بالرقم ده.'], 404);
+        }
+        jsonResponse(['ok' => true, 'glass' => $glass]);
+    }
+
     if ($action === 'search') {
         $q = trim((string)($_GET['q'] ?? ''));
         $typeFilter = trim((string)($_GET['type'] ?? ''));
@@ -1016,14 +1292,27 @@ if ($method === 'GET') {
         $sql .= ' ORDER BY brand ASC, model_name ASC LIMIT ' . $limit;
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);
+        $rows = $stmt->fetchAll();
+        $glassMap = [];
+        if ($rows) {
+            try {
+                $in = implode(',', array_map(fn($m) => (int)$m['id'], $rows));
+                foreach ($pdo->query("SELECT device_id, glass_no FROM device_glass_map WHERE device_id IN ($in) ORDER BY glass_no") as $r) {
+                    $glassMap[(int)$r['device_id']][] = (int)$r['glass_no'];
+                }
+            } catch (Throwable $e) {
+                $glassMap = [];
+            }
+        }
         $out = [];
-        foreach ($stmt->fetchAll() as $m) {
+        foreach ($rows as $m) {
             $out[] = [
                 'id' => (int)$m['id'],
                 'brand' => $m['brand'],
                 'model_name' => $m['model_name'],
                 'label' => labelForModel($m),
                 'screen_inch' => $m['screen_inch'] !== null ? (float)$m['screen_inch'] : null,
+                'glass_numbers' => $glassMap[(int)$m['id']] ?? [],
             ];
         }
         jsonResponse(['ok' => true, 'models' => $out]);
@@ -1346,6 +1635,140 @@ if ($action === 'unlink_device') {
     jsonResponse(['ok' => true, 'message' => $en ? 'Device removed from this protector.' : 'تم فصل الجهاز عن الاسكرينة.']);
 }
 
+/* ------------------------------------------------ glass numbers (write actions) */
+
+/** create or rename a number: { glass_no?, label, notes } */
+if ($action === 'save_glass') {
+    $no = (int)($input['glass_no'] ?? 0);
+    $label = trim((string)($input['label'] ?? ''));
+    $notes = trim((string)($input['notes'] ?? ''));
+    if ($label === '') {
+        jsonResponse(['ok' => false, 'error' => $en ? 'Give the glass a name or its phone model.' : 'اكتب اسم الزجاجة أو موديل الموبايل بتاعها.'], 400);
+    }
+    $dim = static function ($v): ?float {
+        $v = is_string($v) ? str_replace(',', '.', trim($v)) : $v;
+        return ($v === null || $v === '' || !is_numeric($v)) ? null : round((float)$v, 2);
+    };
+    $w = $dim($input['width_mm'] ?? null);
+    $h = $dim($input['height_mm'] ?? null);
+    $inch = $dim($input['diag_inch'] ?? null);
+    if ($no > 0) {
+        $st = $pdo->prepare('UPDATE screen_glasses SET label = ?, notes = ?, width_mm = ?, height_mm = ?, diag_inch = ? WHERE glass_no = ?');
+        $st->execute([$label, $notes, $w, $h, $inch, $no]);
+        if ($st->rowCount() === 0) {
+            $chk = $pdo->prepare('SELECT COUNT(*) FROM screen_glasses WHERE glass_no = ?');
+            $chk->execute([$no]);
+            if (!(int)$chk->fetchColumn()) {
+                jsonResponse(['ok' => false, 'error' => $en ? 'No glass with this number.' : 'مفيش زجاجة بالرقم ده.'], 404);
+            }
+        }
+    } else {
+        $no = nextGlassNumber($pdo);
+        $pdo->prepare('INSERT INTO screen_glasses (glass_no, label, width_mm, height_mm, diag_inch, notes, is_active, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?)')
+            ->execute([$no, $label, $w, $h, $inch, $notes, date('Y-m-d H:i:s')]);
+    }
+    // a phone picked from the search joins the number straight away
+    $linkedDevices = 0;
+    foreach ((array)($input['device_ids'] ?? []) as $did) {
+        $did = (int)$did;
+        if ($did > 0) {
+            attachDeviceToGlass($pdo, $did, $no, 'manual');
+            $linkedDevices++;
+        }
+    }
+    jsonResponse([
+        'ok' => true,
+        'glass_no' => $no,
+        'message' => $en ? "Glass #{$no} saved." : "الزجاجة رقم {$no} اتسجلت.",
+        'glass' => glassDetail($pdo, $no),
+        'devices_attached' => $linkedDevices,
+    ]);
+}
+
+/** remove a number (the phones stay, the number just stops being used) */
+if ($action === 'delete_glass') {
+    $no = (int)($input['glass_no'] ?? 0);
+    // the number stops being used: its phones and protectors go with it (no zombie rows)
+    if ($no > 0) {
+        $st = $pdo->prepare('SELECT id FROM screen_protectors WHERE id IN (SELECT screen_id FROM screen_glass_links WHERE glass_no = ?)');
+        $st->execute([$no]);
+        foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $sid) {
+            $pdo->prepare("DELETE FROM screen_compatibility WHERE screen_id = ? AND link_type = 'sheet' AND model_id IN (SELECT device_id FROM device_glass_map WHERE glass_no = ?)")
+                ->execute([(int)$sid, $no]);
+        }
+    }
+    $pdo->prepare('DELETE FROM device_glass_map WHERE glass_no = ?')->execute([$no]);
+    $pdo->prepare('UPDATE screen_glasses SET is_active = 0 WHERE glass_no = ?')->execute([$no]);
+    $pdo->prepare('DELETE FROM screen_glass_links WHERE glass_no = ?')->execute([$no]);
+    jsonResponse(['ok' => true, 'message' => $en ? 'Glass removed.' : 'الزجاجة اتشالت.']);
+}
+
+/** put phones on a number: { glass_no, device_ids[] | model_id | device {brand, model_name} } */
+if ($action === 'assign_glass') {
+    $no = (int)($input['glass_no'] ?? 0);
+    $chk = $pdo->prepare('SELECT COUNT(*) FROM screen_glasses WHERE glass_no = ? AND is_active = 1');
+    $chk->execute([$no]);
+    if (!(int)$chk->fetchColumn()) {
+        jsonResponse(['ok' => false, 'error' => $en ? 'Create the glass number first.' : 'اعمل رقم الزجاجة الأول.'], 404);
+    }
+    $ids = array_map('intval', (array)($input['device_ids'] ?? []));
+    if (!empty($input['model_id'])) {
+        $ids[] = (int)$input['model_id'];
+    }
+    $ids = array_values(array_unique(array_filter($ids)));
+    $linked = 0;
+    foreach ($ids as $did) {
+        $linked += attachDeviceToGlass($pdo, $did, $no, 'manual');
+    }
+    jsonResponse([
+        'ok' => true,
+        'message' => $en
+            ? count($ids) . ' device(s) now share glass #' . $no
+            : count($ids) . ' جهاز بقوا على زجاجة رقم ' . $no,
+        'devices' => count($ids),
+        'protectors_linked' => $linked,
+        'glass' => glassDetail($pdo, $no),
+    ]);
+}
+
+/** take phones off a number: { glass_no, device_ids[] } */
+if ($action === 'unassign_glass') {
+    $no = (int)($input['glass_no'] ?? 0);
+    $ids = array_map('intval', (array)($input['device_ids'] ?? []));
+    if (!empty($input['model_id'])) {
+        $ids[] = (int)$input['model_id'];
+    }
+    $ids = array_values(array_unique(array_filter($ids)));
+    $del = $pdo->prepare('DELETE FROM device_glass_map WHERE glass_no = ? AND device_id = ?');
+    foreach ($ids as $did) {
+        $del->execute([$no, $did]);
+        // the compatibility rows that came only from this number go too
+        $pdo->prepare('DELETE FROM screen_compatibility WHERE model_id = ? AND link_type = \'glass\'
+            AND screen_id IN (SELECT screen_id FROM screen_glass_links WHERE glass_no = ?)')
+            ->execute([$did, $no]);
+    }
+    jsonResponse([
+        'ok' => true,
+        'message' => $en ? 'Removed from this glass.' : 'اتشال من الزجاجة دي.',
+        'glass' => glassDetail($pdo, $no),
+    ]);
+}
+
+/** attach an existing protector (one of the 3 types) to a number: { glass_no, screen_id } */
+if ($action === 'link_glass_screen') {
+    $no = (int)($input['glass_no'] ?? 0);
+    $sid = (int)($input['screen_id'] ?? 0);
+    $stmt = $pdo->prepare('SELECT id FROM screen_protectors WHERE id = ? AND is_active = 1');
+    $stmt->execute([$sid]);
+    if (!$stmt->fetchColumn()) {
+        jsonResponse(['ok' => false, 'error' => $en ? 'Protector not found.' : 'الاسكرينة مش موجودة.'], 404);
+    }
+    $sqlite = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite';
+    $pdo->prepare(($sqlite ? 'INSERT OR IGNORE' : 'INSERT IGNORE') . ' INTO screen_glass_links (screen_id, glass_no, source) VALUES (?, ?, \'manual\')')
+        ->execute([$sid, $no]);
+    jsonResponse(['ok' => true, 'glass' => glassDetail($pdo, $no)]);
+}
+
 if ($action === 'save_model') {
     $brand = trim((string)($input['brand'] ?? ''));
     $modelName = trim((string)($input['model_name'] ?? ''));
@@ -1396,6 +1819,27 @@ if ($action === 'save_model') {
             ->execute([$brand, $modelName, $inch, $kind ?: 'phone', date('Y-m-d H:i:s')]);
         $id = (int)$pdo->lastInsertId();
     }
+    // the glass number travels with the phone: a new device added "like" an existing one joins its number
+    $glassNumbers = [];
+    if ($base) {
+        $userGlassNo = (int)($input['glass_no'] ?? 0);
+        if ($userGlassNo > 0) {
+            $chk = $pdo->prepare('SELECT COUNT(*) FROM screen_glasses WHERE glass_no = ? AND is_active = 1');
+            $chk->execute([$userGlassNo]);
+            if ((int)$chk->fetchColumn() > 0) {
+                attachDeviceToGlass($pdo, $id, $userGlassNo, 'manual');
+                $glassNumbers[] = $userGlassNo;
+            }
+        }
+        foreach (deviceGlassNumbers($pdo, (int)$base['id']) as $no) {
+            attachDeviceToGlass($pdo, $id, $no, 'sheet');
+            $glassNumbers[] = $no;
+        }
+    }
+    // a phone typed by hand still inherits the number of the same model if we already know it
+    foreach (inheritGlassByModelName($pdo, $id, $brand, $modelName) as $no) {
+        $glassNumbers[] = $no;
+    }
     // compatibility comes from an existing device (same glass) or a picked protector — never from the screen size
     $linked = 0;
     if ($base) {
@@ -1431,12 +1875,21 @@ if ($action === 'save_model') {
             ? 'Device saved on its own — link it to a protector from the protector screen.'
             : 'تم حفظ الجهاز لوحده — اربطه باسكرينة من شاشة الاسكرينات.';
     }
+    // the number is the thing the shop actually talks about, so say it back
+    $glassNumbers = array_values(array_unique(array_filter($glassNumbers)));
+    sort($glassNumbers);
+    if ($glassNumbers) {
+        $msg .= $en
+            ? ' Glass #' . implode(', #', $glassNumbers) . '.'
+            : ' زجاجة رقم ' . implode(' و', $glassNumbers) . '.';
+    }
     jsonResponse([
         'ok' => true,
         'id' => $id,
         'label' => trim($brand . ' ' . $modelName),
         'screen_inch' => $inch,
         'linked_screens' => $linked,
+        'glass_numbers' => $glassNumbers,
         'standalone' => $linked === 0,
         'message' => $msg,
     ]);

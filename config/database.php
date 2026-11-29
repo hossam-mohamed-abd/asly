@@ -36,6 +36,7 @@ class Database
             }
             self::seedScreenCatalog(self::$pdo);
             self::migrateLegacyProtectors(self::$pdo);
+            self::importScreensSeed(self::$pdo);
             return self::$pdo;
         }
 
@@ -54,6 +55,7 @@ class Database
             if (!$check) {
                 self::importMysqlDump(self::$pdo);
                 self::migrateScreensColumns(self::$pdo);
+                self::importScreensSeed(self::$pdo);
                 self::markZeusLinks(self::$pdo);
             } else {
                 self::ensureProductColumnsMysql(self::$pdo);
@@ -63,6 +65,7 @@ class Database
             }
             self::seedScreenCatalog(self::$pdo);
             self::migrateLegacyProtectors(self::$pdo);
+            self::importScreensSeed(self::$pdo);
         } catch (PDOException $e) {
             if (strpos($e->getMessage(), '1049') !== false || stripos($e->getMessage(), 'Unknown database') !== false) {
                 $dsnServer = sprintf('mysql:host=%s;port=%s;charset=%s', DB_HOST, DB_PORT, DB_CHARSET);
@@ -105,6 +108,34 @@ class Database
     private static function ensureScreensMysql(PDO $pdo): void
     {
         $needed = [
+            "CREATE TABLE IF NOT EXISTS `screen_glasses` (
+              `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+              `glass_no` INT UNSIGNED NOT NULL,
+              `label` VARCHAR(120) DEFAULT NULL,
+              `width_mm` DECIMAL(6,2) DEFAULT NULL,
+              `height_mm` DECIMAL(6,2) DEFAULT NULL,
+              `diag_inch` DECIMAL(4,2) DEFAULT NULL,
+              `notes` VARCHAR(200) DEFAULT NULL,
+              `is_active` TINYINT(1) NOT NULL DEFAULT 1,
+              `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              PRIMARY KEY (`id`),
+              UNIQUE KEY `uniq_glass_no` (`glass_no`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS `screen_glass_links` (
+              `screen_id` INT UNSIGNED NOT NULL,
+              `glass_no` INT UNSIGNED NOT NULL,
+              `source` VARCHAR(20) NOT NULL DEFAULT 'manual',
+              PRIMARY KEY (`screen_id`, `glass_no`),
+              KEY `idx_glass_link_no` (`glass_no`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            "CREATE TABLE IF NOT EXISTS `device_glass_map` (
+              `device_id` INT UNSIGNED NOT NULL,
+              `glass_no` INT UNSIGNED NOT NULL,
+              `source` VARCHAR(20) NOT NULL DEFAULT 'manual',
+              `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              PRIMARY KEY (`device_id`, `glass_no`),
+              KEY `idx_glass_map_no` (`glass_no`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
             "CREATE TABLE IF NOT EXISTS `screen_types` (
               `slug` VARCHAR(40) NOT NULL,
               `name_ar` VARCHAR(80) NOT NULL,
@@ -231,6 +262,30 @@ class Database
     private static function ensureScreensSqlite(PDO $pdo): void
     {
         $pdo->exec("
+            CREATE TABLE IF NOT EXISTS screen_glasses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                glass_no INTEGER NOT NULL UNIQUE,
+                label TEXT DEFAULT NULL,
+                width_mm REAL DEFAULT NULL,
+                height_mm REAL DEFAULT NULL,
+                diag_inch REAL DEFAULT NULL,
+                notes TEXT DEFAULT NULL,
+                is_active INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+            );
+            CREATE TABLE IF NOT EXISTS screen_glass_links (
+                screen_id INTEGER NOT NULL,
+                glass_no INTEGER NOT NULL,
+                source TEXT NOT NULL DEFAULT 'manual',
+                PRIMARY KEY (screen_id, glass_no)
+            );
+            CREATE TABLE IF NOT EXISTS device_glass_map (
+                device_id INTEGER NOT NULL,
+                glass_no INTEGER NOT NULL,
+                source TEXT NOT NULL DEFAULT 'manual',
+                created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+                PRIMARY KEY (device_id, glass_no)
+            );
             CREATE TABLE IF NOT EXISTS screen_types (
                 slug TEXT PRIMARY KEY,
                 name_ar TEXT NOT NULL,
@@ -553,7 +608,7 @@ class Database
         } catch (Throwable $e) {
             return;
         }
-        $sqlFile = APP_ROOT . '/database/asly_store.sql';
+        $sqlFile = self::storeDataFile();
         if (!is_file($sqlFile)) {
             return;
         }
@@ -690,10 +745,87 @@ class Database
         }
     }
 
+    private static function storeDataFile(): string
+    {
+        $data = APP_ROOT . '/database/asly_store_data.sql';
+        if (is_file($data)) {
+            return $data;
+        }
+        // older packages carried data inside asly_store.sql
+        return APP_ROOT . '/database/asly_store.sql';
+    }
+
+
+    /** import database/asly_store_data.sql (catalog, glass numbers and their phones) — safe to run twice */
+    public static function importScreensSeed(PDO $pdo): void
+    {
+        try {
+            $done = $pdo->query("SELECT COUNT(*) FROM settings WHERE setting_key = 'screens_seed' AND setting_value LIKE 'v2%'")->fetchColumn();
+            if ((int)$done > 0) {
+                return;
+            }
+            // نسخة قديمة اتزرعت بترتيب أرقام مختلف: صفوف الملف بتتمسح وتتبني تاني بالأسماء
+            // (الربط اليدوي اللي المستخدم عمله بإيده مش بيتمسح)
+            $pdo->exec("DELETE FROM screen_compatibility WHERE link_type = 'sheet'");
+            $pdo->exec("DELETE FROM screen_glass_links WHERE source = 'zeus'");
+            $pdo->exec("DELETE FROM device_glass_map WHERE source = 'sheet'");
+        } catch (Throwable $e) {
+            // no tables yet: the file creates them
+        }
+        $file = self::storeDataFile();
+        if (!is_file($file)) {
+            return;
+        }
+        $isSqlite = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite';
+        $lines = preg_split('/\r\n|\r|\n/', (string)file_get_contents($file)) ?: [];
+        $clean = [];
+        foreach ($lines as $line) {
+            $t = ltrim($line);
+            if ($t === '' || strpos($t, '--') === 0) {
+                continue;
+            }
+            $clean[] = $line;
+        }
+        foreach (preg_split('/;\s*(?=\n|$)/', implode("\n", $clean)) ?: [] as $stmt) {
+            $stmt = trim($stmt);
+            if ($stmt === '') {
+                continue;
+            }
+            if ($isSqlite) {
+                if (preg_match('/^(SET|LOCK|UNLOCK|START TRANSACTION|COMMIT)/i', $stmt)) {
+                    continue;
+                }
+                $stmt = self::mysqlToSqlite($stmt);
+                if ($stmt === '') {
+                    continue;
+                }
+            }
+            try {
+                $pdo->exec($stmt);
+            } catch (PDOException $e) {
+                // a re-run must never break the shop: the rows are already there
+                if (stripos($e->getMessage(), 'already exists') === false && stripos($e->getMessage(), 'Duplicate') === false) {
+                    error_log('screens seed: ' . $e->getMessage());
+                }
+            }
+        }
+        try {
+            $pdo->exec("DELETE FROM settings WHERE setting_key = 'screens_seed'");
+            $pdo->prepare("INSERT INTO settings (setting_key, setting_value) VALUES ('screens_seed', ?)")
+                ->execute(['v2 glass numbers ' . date('Y-m-d')]);
+        } catch (Throwable $e) {
+            // the marker is only an optimisation
+        }
+    }
+
     /** rewrites one MySQL statement so sqlite (used by the local preview) can run the shipped dump */
     private static function mysqlToSqlite(string $stmt): string
     {
-        $stmt = preg_replace('/^INSERT\s+IGNORE\s+INTO/i', 'INSERT OR IGNORE INTO', $stmt);
+        $stmt = preg_replace('/^INSERT\s+(?:IGNORE|LOW_PRIORITY\s+IGNORE)?\s*INTO/i', 'INSERT OR IGNORE INTO', $stmt);
+        // "INSERT OR IGNORE INTO t (cols)\nSELECT …" — sqlite wants the column list closed on the same line
+        if (stripos($stmt, 'INSERT') === 0) {
+            $stmt = preg_replace('/\)\s*\n\s*(SELECT\b)/i', ') $1', $stmt);
+        }
         $stmt = preg_replace('/\s+ON\s+DUPLICATE\s+KEY\s+UPDATE\s+.*$/is', '', $stmt);
         $stmt = str_replace('`', '', $stmt);
         if (stripos(ltrim($stmt), 'CREATE TABLE') === 0) {
@@ -946,7 +1078,7 @@ class Database
             );
         ");
 
-        $sqlFile = APP_ROOT . '/database/asly_store.sql';
+        $sqlFile = self::storeDataFile();
         if (is_file($sqlFile)) {
             $sql = (string)file_get_contents($sqlFile);
             $statements = preg_split('/;\s*/', $sql) ?: [];

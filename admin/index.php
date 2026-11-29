@@ -694,6 +694,11 @@ $jsConfig = [
             <div class="scr-suggestions" id="screenSuggestions"></div>
           </div>
 
+          <div class="scr-tabs">
+            <button type="button" class="scr-tab is-active" data-scr-view="cards"><i class="fa-solid fa-clone"></i> <?= $en ? 'Glass cards' : 'كروت الزجاج' ?></button>
+            <button type="button" class="scr-tab" data-scr-view="numbers"><i class="fa-solid fa-list-ol"></i> <?= $en ? 'Glass numbers' : 'أرقام الزجاج' ?></button>
+          </div>
+
           <div class="scr-stats">
             <div class="scr-stat"><span><?= $en ? 'Cards (glasses)' : 'الكروت (الزجاجات)' ?></span><strong id="scrStatTotal">0</strong></div>
             <div class="scr-stat"><span><?= $en ? 'Devices' : 'الأجهزة' ?></span><strong id="scrStatDevices">0</strong></div>
@@ -718,8 +723,28 @@ $jsConfig = [
             </div>
           </div>
 
-          <div class="scr-cards" id="screenCards"></div>
-          <div class="scr-pager" id="scrPager"></div>
+          <div class="scr-view" id="scrViewCards">
+            <div class="scr-cards" id="screenCards"></div>
+            <div class="scr-pager" id="scrPager"></div>
+          </div>
+
+          <!-- أرقام الزجاج: كل رقم = زجاجة، وكل موبايل مربوط برقمه -->
+          <div class="scr-view" id="scrViewNumbers" style="display:none;">
+            <div class="scr-glass-head">
+              <div class="scr-glass-search">
+                <i class="fa-solid fa-hashtag"></i>
+                <input type="text" id="scrGlassSearch" class="form-control" autocomplete="off"
+                       placeholder="<?= $en ? 'Search by number, by glass name, or by a phone (C53, A12…)' : 'ابحث بالرقم، باسم الزجاجة، أو باسم موبايل (C53، A12…)' ?>">
+              </div>
+              <?php if ($isAdmin): ?>
+              <button type="button" class="btn btn-gold btn-sm" id="btnNewGlass"><i class="fa-solid fa-plus"></i> <?= $en ? 'New number' : 'رقم جديد' ?></button>
+              <?php endif; ?>
+            </div>
+            <p class="scr-hint"><i class="fa-solid fa-circle-info"></i> <?= $en
+              ? 'Every number is one glass. Add any phone to its number — by typing its name here, no measuring.'
+              : 'كل رقم = زجاجة واحدة. ضيف أي موبايل على رقمه — بالاسم من هنا، من غير أي قياس.' ?></p>
+            <div class="scr-glass-list" id="scrGlassList"></div>
+          </div>
 
           <?php if (!$isAdmin): ?>
           <div class="scr-staff-note">
@@ -729,6 +754,37 @@ $jsConfig = [
           <?php endif; ?>
 
           <?php if ($isAdmin): ?>
+          <!-- محرر رقم الزجاجة: اسم + موبايلات -->
+          <div class="scr-form-shell" id="glassFormShell" style="display:none;">
+            <div class="scr-form-head">
+              <strong><i class="fa-solid fa-list-ol"></i> <span id="glassFormTitle"><?= $en ? 'Glass number' : 'رقم الزجاجة' ?></span></strong>
+              <button type="button" data-close-shell="glassFormShell"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <input type="hidden" id="glassNo" value="0">
+            <div class="scr-two">
+              <div class="form-group">
+                <label><?= $en ? 'Number' : 'الرقم' ?></label>
+                <input type="text" id="glassNoLabel" class="form-control" readonly value="<?= $en ? 'auto' : 'تلقائي' ?>">
+              </div>
+              <div class="form-group">
+                <label><?= $en ? 'Glass name / its phone model' : 'اسم الزجاجة / موديل موبايلها' ?></label>
+                <input type="text" id="glassLabel" class="form-control" placeholder="<?= $en ? 'e.g. ZEUS A15 or Galaxy A12' : 'مثال: زجاج A15 أو جالاكسي A12' ?>">
+              </div>
+            </div>
+            <div class="scr-model-add">
+              <i class="fa-solid fa-mobile-screen"></i>
+              <input type="text" id="glassDeviceSearch" class="form-control" autocomplete="off"
+                     placeholder="<?= $en ? 'Add a phone to this number — type its name or code' : 'ضيف موبايل على الرقم ده — اكتب اسمه أو كوده' ?>">
+            </div>
+            <div class="scr-model-results" id="glassDeviceResults"></div>
+            <div class="scr-chips" id="glassDeviceChips"></div>
+            <p class="scr-hint" id="glassKnownHint"></p>
+            <div class="scr-form-actions">
+              <button type="button" class="btn btn-teal scr-save-btn" id="btnSaveGlass"><i class="fa-solid fa-floppy-disk"></i> <?= $en ? 'Save number' : 'حفظ الرقم' ?></button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btnDeleteGlass" style="display:none;"><i class="fa-solid fa-trash"></i> <?= $en ? 'Delete number' : 'حذف الرقم' ?></button>
+            </div>
+          </div>
+
           <div class="scr-form-shell" id="screenTypesShell" style="display:none;">
             <div class="scr-form-head">
               <strong><i class="fa-solid fa-layer-group"></i> <?= $en ? 'Protector types & prices' : 'أنواع الاسكرينات وأسعارها' ?></strong>
@@ -861,6 +917,15 @@ $jsConfig = [
                 <input type="hidden" id="scrNewSameId" value="">
                 <div class="scr-model-results" id="scrNewSameResults"></div>
                 <p class="scr-hint" id="scrNewSamePicked"><?= $en ? 'Pick a device and the new phone inherits its protector list — no measuring needed.' : 'اختار جهاز والجهاز الجديد هياخد نفس قايمة الاسكرينات بتاعته — من غير أي قياس.' ?></p>
+              </div>
+              <div class="form-group">
+                <label><?= $en ? 'Glass number (optional)' : 'رقم الزجاجة (اختياري)' ?></label>
+                <div class="scr-glass-pick">
+                  <input type="number" id="scrNewGlassNo" class="form-control" min="1" placeholder="<?= $en ? 'e.g. 12' : 'مثال: 12' ?>">
+                  <button type="button" class="btn btn-ghost btn-sm" id="btnNewGlassPick"><i class="fa-solid fa-list-ol"></i> <?= $en ? 'Pick from numbers' : 'اختار من الأرقام' ?></button>
+                </div>
+                <div class="scr-glass-quick" id="scrGlassQuick"></div>
+                <p class="scr-hint"><?= $en ? 'Type the number, or pick it from the list — the phone joins that glass at once.' : 'اكتب الرقم أو اختاره من القائمة — الموبايل يدخل على الزجاجة دي على طول.' ?></p>
               </div>
               <label class="scr-type-check" style="margin-bottom:10px;">
                 <input type="checkbox" id="scrNewStandalone">

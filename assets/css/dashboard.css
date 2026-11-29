@@ -3378,3 +3378,118 @@ html[dir="rtl"] .sidebar-edge-btn {
 .scr-pager-btns .btn[disabled]{opacity:.45;cursor:not-allowed;}
 .scp-brand-select{width:auto;min-width:150px;padding:8px 12px;font-size:0.82rem;font-weight:800;}
 @media (max-width:640px){.scr-pager{flex-direction:column;align-items:stretch;text-align:center;}.scr-pager-btns{justify-content:center;}.scp-brand-select{width:100%;}}
+
+/* ================= أرقام الزجاج (glass numbers) ================= */
+.scr-tabs {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 14px;
+  flex-wrap: wrap;
+}
+.scr-tab {
+  border: 1px solid var(--db-border, #e2e8f0);
+  background: #fff;
+  color: var(--db-muted, #64748b);
+  border-radius: 999px;
+  padding: 8px 16px;
+  font-weight: 700;
+  font-size: .9rem;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  transition: .18s;
+}
+.scr-tab:hover { border-color: var(--db-teal-800, #0d9297); color: var(--db-teal-800, #0d9297); }
+.scr-tab.is-active {
+  background: linear-gradient(135deg, var(--db-teal-800, #0d9297), var(--db-teal-700, #0d9499));
+  border-color: transparent;
+  color: #fff;
+  box-shadow: 0 6px 16px rgba(13, 146, 151, .22);
+}
+.scr-card-glass {
+  background: #0f172a;
+  color: #fff;
+  border-radius: 8px;
+  padding: 2px 8px;
+  font-weight: 800;
+  font-size: .78rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  letter-spacing: .3px;
+}
+.scr-card-glass i { font-size: .68rem; opacity: .8; }
+.scr-suggest-no { color: var(--db-teal-800, #0d9297); font-weight: 800; font-size: .78rem; }
+
+.scr-glass-head {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.scr-glass-search {
+  flex: 1;
+  min-width: 240px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #fff;
+  border: 2px solid var(--db-border, #e2e8f0);
+  border-radius: 14px;
+  padding: 4px 12px;
+}
+.scr-glass-search:focus-within { border-color: var(--db-teal-800, #0d9297); }
+.scr-glass-search i { color: var(--db-muted, #64748b); }
+.scr-glass-search .form-control { border: 0; padding: 8px 0; background: transparent; }
+.scr-glass-search .form-control:focus { outline: none; box-shadow: none; }
+
+.scr-glass-list { display: grid; gap: 8px; margin-top: 10px; }
+.scr-glass-row {
+  display: grid;
+  grid-template-columns: 68px 1fr auto auto;
+  align-items: center;
+  gap: 12px;
+  background: #fff;
+  border: 1px solid var(--db-border, #e2e8f0);
+  border-radius: 14px;
+  padding: 10px 14px;
+  transition: .18s;
+}
+.scr-glass-row:hover { border-color: var(--db-teal-800, #0d9297); box-shadow: 0 6px 18px rgba(15, 23, 42, .06); }
+.scr-glass-no {
+  font-weight: 900;
+  font-size: 1.1rem;
+  color: var(--db-teal-800, #0d9297);
+  text-align: center;
+  background: var(--db-teal-100, #bcecef);
+  border-radius: 10px;
+  padding: 8px 4px;
+}
+.scr-glass-no span { font-size: .7rem; opacity: .65; margin-inline-end: 1px; }
+.scr-glass-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.scr-glass-label { font-weight: 800; color: var(--db-text, #1e293b); }
+.scr-glass-label em { font-style: normal; font-weight: 600; color: var(--db-muted, #64748b); font-size: .82rem; }
+.scr-glass-phones {
+  font-size: .8rem;
+  color: var(--db-muted, #64748b);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.scr-glass-phones em { font-style: normal; color: var(--db-teal-800, #0d9297); font-weight: 800; }
+.scr-glass-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.scr-glass-count { font-weight: 800; color: var(--db-text, #1e293b); font-size: .85rem; }
+.scr-glass-price { font-size: .78rem; color: var(--db-muted, #64748b); }
+.scr-model-result .scr-model-nums { color: var(--db-teal-800, #0d9297); font-weight: 800; font-size: .78rem; }
+@media (max-width: 640px) {
+  .scr-glass-row { grid-template-columns: 52px 1fr auto; }
+  .scr-glass-meta { display: none; }
+  .scr-glass-phones { white-space: normal; }
+}
+.scr-glass-pick { display: flex; gap: 8px; align-items: center; }
+.scr-glass-pick .form-control { flex: 1; }
+.scr-glass-quick { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.scr-glass-quick .scr-chip b { color: var(--db-teal-800, #0d9297); margin-inline-end: 3px; }

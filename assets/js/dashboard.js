@@ -1941,6 +1941,7 @@
     return `
       <article class="scr-card${low ? " is-missing" : ""}" data-screen-id="${id}" data-group="${esc(screen.group_key || "")}">
         <div class="scr-card-top">
+          ${screen.glass_no ? `<span class="scr-card-glass" title="${tr("رقم الزجاجة", "Glass number")}"><i class="fa-solid fa-hashtag"></i>${screen.glass_no}</span>` : ""}
           <span class="scr-card-type${multi ? " is-multi" : ""}">${multi ? `${types.length} ${tr("أنواع", "types")}` : esc(types[0].type_label)}</span>
           ${low ? `<span class="scr-card-flag">${tr("ناقص", "Missing")}</span>` : `<span class="scr-card-qty">${Number(screen.quantity || 0)} ${tr("قطعة", "pcs")}</span>`}
         </div>
@@ -2135,7 +2136,7 @@
           box.innerHTML = `<span class="scr-model-none">${tr("مفيش جهاز بالاسم ده — جرّب اسم تاني أو امسح الباركود", "No device matches — try another spelling or scan the barcode")}</span>`;
         } else {
           box.innerHTML = hits.slice(0, 8).map((m, i) =>
-            `<button type="button" class="scr-suggest${i === 0 ? " is-match" : " is-alt"}" data-model-id="${m.id}">${esc(m.label)}${m.screen_inch ? ` <em>${m.screen_inch}"</em>` : ""}${Number(m.id) === (res.model ? Number(res.model.id) : -1) ? ` <i class="fa-solid fa-check"></i>` : ""}</button>`
+            `<button type="button" class="scr-suggest${i === 0 ? " is-match" : " is-alt"}" data-model-id="${m.id}">${esc(m.label)}${(m.glass_numbers || []).length ? ` <b class="scr-suggest-no">#${(m.glass_numbers || []).join(" · #")}</b>` : ""}${m.screen_inch ? ` <em>${m.screen_inch}"</em>` : ""}${Number(m.id) === (res.model ? Number(res.model.id) : -1) ? ` <i class="fa-solid fa-check"></i>` : ""}</button>`
           ).join("");
           box.querySelectorAll("[data-model-id]").forEach(btn => {
             btn.addEventListener("click", () => {
@@ -2193,7 +2194,7 @@
           });
         } else if ((res.suggestions || []).length) {
           box.innerHTML = (res.suggestions || []).slice(0, 8).map(m =>
-            `<button type="button" class="scr-suggest" data-model-id="${m.id}">${esc(m.label)}${m.screen_inch ? ` <em>${m.screen_inch}"</em>` : ""}</button>`
+            `<button type="button" class="scr-suggest" data-model-id="${m.id}">${esc(m.label)}${(m.glass_numbers || []).length ? ` <b class="scr-suggest-no">#${(m.glass_numbers || []).join(" · #")}</b>` : ""}${m.screen_inch ? ` <em>${m.screen_inch}"</em>` : ""}</button>`
           ).join("");
           box.querySelectorAll("[data-model-id]").forEach(btn => {
             btn.addEventListener("click", () => {
@@ -2516,6 +2517,264 @@
     initScreensTab();
   }
 
+  /* ============================ أرقام الزجاج (glass numbers) ============================ */
+  const GLS = {
+    list: [],
+    q: "",
+    editing: 0,          // the number being edited (0 = a new one)
+    devices: [],         // phones chosen for the number being edited
+    results: []
+  };
+
+  function glassSizeText(g) {
+    if (!g || !g.width_mm || !g.height_mm) return "";
+    const w = Number(g.width_mm).toFixed(1).replace(/\.0$/, "");
+    const h = Number(g.height_mm).toFixed(1).replace(/\.0$/, "");
+    return `${w} × ${h} mm`;
+  }
+
+  function glassRowHtml(g) {
+    const examples = (g.examples || []).map(x => esc(x)).join(" · ");
+    const more = Number(g.device_count || 0) > (g.examples || []).length
+      ? ` <em>+${Number(g.device_count) - (g.examples || []).length}</em>` : "";
+    const price = g.from_price != null ? fmtMoney(g.from_price) : tr("بدون اسكرينة", "no protector");
+    const size = glassSizeText(g);
+    return `
+      <div class="scr-glass-row" data-glass-no="${g.glass_no}">
+        <div class="scr-glass-no"><span>#</span>${g.glass_no}</div>
+        <div class="scr-glass-body">
+          <strong class="scr-glass-label">${esc(g.label || "")}${size ? ` <em>· ${size}</em>` : ""}</strong>
+          <span class="scr-glass-phones">${examples ? examples + more : `<i>${tr("مفيش موبايلات لسه", "no phones yet")}</i>`}</span>
+        </div>
+        <div class="scr-glass-meta">
+          <span class="scr-glass-count"><i class="fa-solid fa-mobile-screen"></i> ${Number(g.device_count || 0)}</span>
+          <span class="scr-glass-price">${esc(price)}</span>
+        </div>
+        ${IS_ADMIN ? `<button type="button" class="btn btn-ghost btn-sm" data-glass-edit="${g.glass_no}"><i class="fa-solid fa-pen"></i></button>` : ""}
+      </div>`;
+  }
+
+  function paintGlassList() {
+    const wrap = document.getElementById("scrGlassList");
+    if (!wrap) return;
+    if (!GLS.list.length) {
+      wrap.innerHTML = `<div class="scr-empty"><i class="fa-solid fa-list-ol"></i><strong>${tr("مفيش أرقام مطابقة", "No numbers match")}</strong><span>${tr("جرّب رقم تاني أو اسم موبايل", "Try another number or a phone name")}</span></div>`;
+      return;
+    }
+    wrap.innerHTML = GLS.list.map(glassRowHtml).join("");
+    wrap.querySelectorAll("[data-glass-edit]").forEach(btn => {
+      btn.addEventListener("click", () => openGlassForm(Number(btn.getAttribute("data-glass-edit"))));
+    });
+  }
+
+  async function loadGlasses(q) {
+    if (typeof q === "string") GLS.q = q;
+    const params = new URLSearchParams({ action: "glasses" });
+    if (GLS.q) params.set("q", GLS.q);
+    try {
+      const res = await apiFetch(`api/screens.php?${params.toString()}`);
+      GLS.list = res.glasses || [];
+      paintGlassList();
+      return GLS.list;
+    } catch (err) {
+      showToast(err.message, true);
+      return [];
+    }
+  }
+
+  function paintGlassDeviceChips() {
+    const wrap = document.getElementById("glassDeviceChips");
+    if (!wrap) return;
+    wrap.innerHTML = GLS.devices.map(d =>
+      `<button type="button" class="scr-chip" data-glass-remove="${d.id}" title="${tr("شيل من الرقم", "Remove from number")}">
+         ${esc(d.label || `${d.brand} ${d.model_name}`)} <i class="fa-solid fa-xmark"></i>
+       </button>`).join("");
+    wrap.querySelectorAll("[data-glass-remove]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const id = Number(btn.getAttribute("data-glass-remove"));
+        GLS.devices = GLS.devices.filter(d => Number(d.id) !== id);
+        paintGlassDeviceChips();
+      });
+    });
+  }
+
+  async function searchDevicesForGlass(q) {
+    const box = document.getElementById("glassDeviceResults");
+    if (!box) return;
+    const term = String(q || "").trim();
+    if (term.length < 2) {
+      box.innerHTML = "";
+      return;
+    }
+    try {
+      const res = await apiFetch(`api/screens.php?action=models&q=${encodeURIComponent(term)}&limit=10`);
+      const list = (res.models || []).filter(m => !GLS.devices.some(d => Number(d.id) === Number(m.id)));
+      GLS.results = list;
+      if (!list.length) {
+        box.innerHTML = `<span class="scr-model-none">${tr("مفيش موبايل بالاسم ده — تقدر تضيفه كجهاز جديد من شاشة الأجهزة", "No phone matches — you can add it as a new device from the devices screen")}</span>`;
+        return;
+      }
+      box.innerHTML = list.map((m, i) => `
+        <button type="button" class="scr-model-result${i === 0 ? " is-match" : ""}" data-glass-add="${m.id}">
+          <i class="fa-solid fa-mobile-screen"></i>
+          <span class="scr-model-name">${esc(m.label)}</span>
+          ${(m.glass_numbers || []).length ? `<span class="scr-model-nums">#${(m.glass_numbers || []).join(" · #")}</span>` : ""}
+          ${m.screen_inch ? `<em>${m.screen_inch}"</em>` : ""}
+        </button>`).join("");
+      box.querySelectorAll("[data-glass-add]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const id = Number(btn.getAttribute("data-glass-add"));
+          const m = GLS.results.find(x => Number(x.id) === id);
+          if (!m) return;
+          if (!GLS.devices.some(d => Number(d.id) === id)) {
+            GLS.devices.push({ id, brand: m.brand, model_name: m.model_name, label: m.label });
+          }
+          const input = document.getElementById("glassDeviceSearch");
+          if (input) input.value = "";
+          box.innerHTML = "";
+          paintGlassDeviceChips();
+          paintGlassKnownHint(m);
+        });
+      });
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  /** shows the numbers this phone already has, so nobody numbers the same glass twice */
+  function paintGlassKnownHint(model) {
+    const hint = document.getElementById("glassKnownHint");
+    if (!hint) return;
+    const nums = (model && model.glass_numbers) || [];
+    hint.innerHTML = nums.length
+      ? `<i class="fa-solid fa-circle-check"></i> ${tr("الموبايل ده على زجاجة رقم", "This phone is already on glass")} <strong>#${nums.join(" · #")}</strong> — ${tr("لو حفظت هيتضاف للرقم الجديد كمان", "saving adds the new number too")}`
+      : "";
+  }
+
+  function openGlassForm(no) {
+    const shell = document.getElementById("glassFormShell");
+    if (!shell) return;
+    GLS.editing = Number(no || 0);
+    GLS.devices = [];
+    const title = document.getElementById("glassFormTitle");
+    const numLabel = document.getElementById("glassNoLabel");
+    const label = document.getElementById("glassLabel");
+    const del = document.getElementById("btnDeleteGlass");
+    const search = document.getElementById("glassDeviceSearch");
+    const results = document.getElementById("glassDeviceResults");
+    const hint = document.getElementById("glassKnownHint");
+    if (results) results.innerHTML = "";
+    if (hint) hint.innerHTML = "";
+    if (search) search.value = "";
+    if (GLS.editing > 0) {
+      const g = GLS.list.find(x => Number(x.glass_no) === GLS.editing) || {};
+      if (title) title.textContent = tr(`رقم الزجاجة #${GLS.editing}`, `Glass #${GLS.editing}`);
+      if (numLabel) numLabel.value = `#${GLS.editing}`;
+      if (label) label.value = g.label || "";
+      if (del) del.style.display = "";
+      // load the phones already on this number
+      apiFetch(`api/screens.php?action=glass&no=${GLS.editing}`).then(res => {
+        const g2 = res.glass || {};
+        GLS.devices = (g2.devices || []).map(d => ({ id: d.id, brand: d.brand, model_name: d.model_name, label: d.label }));
+        paintGlassDeviceChips();
+      }).catch(() => paintGlassDeviceChips());
+    } else {
+      if (title) title.textContent = tr("رقم زجاجة جديد", "New glass number");
+      if (numLabel) numLabel.value = tr("هياخد الرقم اللي بعده", "takes the next number");
+      if (label) label.value = "";
+      if (del) del.style.display = "none";
+      paintGlassDeviceChips();
+    }
+    shell.style.display = "block";
+    shell.scrollIntoView({ behavior: "smooth", block: "start" });
+    setTimeout(() => label?.focus(), 200);
+  }
+
+  async function saveGlass() {
+    const label = (document.getElementById("glassLabel")?.value || "").trim();
+    if (!label) {
+      showToast(tr("اكتب اسم الزجاجة الأول", "Give the glass a name first"), true);
+      return;
+    }
+    const fd = new FormData();
+    fd.set("action", "save_glass");
+    fd.set("glass_no", String(GLS.editing || 0));
+    fd.set("label", label);
+    GLS.devices.forEach(d => fd.append("device_ids[]", String(d.id)));
+    try {
+      const res = await apiFetch("api/screens.php", { method: "POST", body: fd });
+      showToast(res.message || tr("تم الحفظ", "Saved"));
+      // attach the chips (a new number is known only after the save)
+      if (GLS.devices.length && res.glass && Number(res.glass_no) > 0) {
+        const fd2 = new FormData();
+        fd2.set("action", "assign_glass");
+        fd2.set("glass_no", String(res.glass_no));
+        GLS.devices.forEach(d => fd2.append("device_ids[]", String(d.id)));
+        try { await apiFetch("api/screens.php", { method: "POST", body: fd2 }); } catch (_) {}
+      }
+      const shell = document.getElementById("glassFormShell");
+      if (shell) shell.style.display = "none";
+      await loadGlasses();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  async function deleteGlass() {
+    if (!GLS.editing) return;
+    if (!window.confirm(tr(`تحذف رقم ${GLS.editing}؟ الموبايلات هتفضل في القايمة بس من غير الرقم ده.`, `Delete number ${GLS.editing}? The phones stay in the list, without this number.`))) return;
+    const fd = new FormData();
+    fd.set("action", "delete_glass");
+    fd.set("glass_no", String(GLS.editing));
+    try {
+      await apiFetch("api/screens.php", { method: "POST", body: fd });
+      showToast(tr("الرقم اتشال", "Number removed"));
+      const shell = document.getElementById("glassFormShell");
+      if (shell) shell.style.display = "none";
+      await loadGlasses();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  function initGlassNumbers() {
+    document.querySelectorAll("[data-scr-view]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const view = btn.getAttribute("data-scr-view");
+        document.querySelectorAll("[data-scr-view]").forEach(b => b.classList.toggle("is-active", b === btn));
+        const cards = document.getElementById("scrViewCards");
+        const nums = document.getElementById("scrViewNumbers");
+        if (cards) cards.style.display = view === "cards" ? "" : "none";
+        if (nums) nums.style.display = view === "numbers" ? "" : "none";
+        if (view === "numbers") loadGlasses();
+      });
+    });
+    const search = document.getElementById("scrGlassSearch");
+    let timer = 0;
+    search?.addEventListener("input", () => {
+      window.clearTimeout(timer);
+      const q = search.value.trim();
+      timer = window.setTimeout(() => loadGlasses(q), 220);
+    });
+    document.getElementById("btnNewGlass")?.addEventListener("click", () => openGlassForm(0));
+    const devSearch = document.getElementById("glassDeviceSearch");
+    let devTimer = 0;
+    devSearch?.addEventListener("input", () => {
+      window.clearTimeout(devTimer);
+      const q = devSearch.value.trim();
+      devTimer = window.setTimeout(() => searchDevicesForGlass(q), 200);
+    });
+    document.getElementById("btnSaveGlass")?.addEventListener("click", saveGlass);
+    document.getElementById("btnDeleteGlass")?.addEventListener("click", deleteGlass);
+    document.querySelectorAll("[data-close-shell]").forEach(btn => {
+      if (btn.getAttribute("data-close-shell") !== "glassFormShell") return;
+      btn.addEventListener("click", () => {
+        const el = document.getElementById("glassFormShell");
+        if (el) el.style.display = "none";
+      });
+    });
+  }
+
   function initScreensTab() {
     const search = document.getElementById("screenModelSearch");
     let timer = 0;
@@ -2581,6 +2840,7 @@
       else loadScreens("");
     });
     document.getElementById("btnNewScreen")?.addEventListener("click", () => openScreenForm(0));
+    initGlassNumbers();
     document.getElementById("btnManageTypes")?.addEventListener("click", () => {
       const shell = document.getElementById("screenTypesShell");
       if (shell) {
@@ -2726,6 +2986,38 @@
       }, 240);
     });
 
+    // "اختيار من الأرقام": quick numbers right inside the add-device form
+    document.getElementById("btnNewGlassPick")?.addEventListener("click", async () => {
+      const box = document.getElementById("scrGlassQuick");
+      if (!box) return;
+      if (box.dataset.open === "1") {
+        box.dataset.open = "0";
+        box.innerHTML = "";
+        return;
+      }
+      box.dataset.open = "1";
+      box.innerHTML = `<span class="scr-model-none">${tr("بيحمّل الأرقام…", "loading numbers…")}</span>`;
+      try {
+        const res = await apiFetch("api/screens.php?action=glasses");
+        const list = res.glasses || [];
+        box.innerHTML = list.slice(0, 40).map(g =>
+          `<button type="button" class="scr-chip" data-glass-pick="${g.glass_no}">
+             <b>#${g.glass_no}</b> ${esc((g.label || "").slice(0, 22))}
+           </button>`).join("") || `<span class="scr-model-none">${tr("مفيش أرقام لسه", "no numbers yet")}</span>`;
+        box.querySelectorAll("[data-glass-pick]").forEach(btn => {
+          btn.addEventListener("click", () => {
+            const input = document.getElementById("scrNewGlassNo");
+            if (input) input.value = btn.getAttribute("data-glass-pick");
+            box.dataset.open = "0";
+            box.innerHTML = "";
+            showToast(tr(`هيتضاف على زجاجة رقم ${btn.getAttribute("data-glass-pick")}`, `will join glass #${btn.getAttribute("data-glass-pick")}`));
+          });
+        });
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
     document.getElementById("btnCreateModel")?.addEventListener("click", async () => {
       const brand = document.getElementById("scrNewBrand").value.trim();
       const model = document.getElementById("scrNewModel").value.trim();
@@ -2746,6 +3038,8 @@
         fd.set("model_name", model);
         if (sameId) fd.set("link_to", sameId);
         else if (SCR.devicesFor) fd.set("link_screen", String(SCR.devicesFor));
+        const glassNo = (document.getElementById("scrNewGlassNo")?.value || "").trim();
+        if (glassNo) fd.set("glass_no", glassNo);
         const res = await apiFetch("api/screens.php", { method: "POST", body: fd });
         showToast(res.message || tr("تمت إضافة الجهاز", "Device added"));
         document.getElementById("scrNewModel").value = "";
@@ -2755,6 +3049,8 @@
         document.getElementById("scrNewSameResults").innerHTML = "";
         const alone = document.getElementById("scrNewStandalone");
         if (alone) alone.checked = false;
+        const gno = document.getElementById("scrNewGlassNo");
+        if (gno) gno.value = "";
         if (SCR.devicesFor) await refreshLinkedScreen();
         loadScreens(SCR.lastQuery, true);
       } catch (err) {
