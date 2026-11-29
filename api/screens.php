@@ -1824,7 +1824,8 @@ if ($method === 'GET') {
         if ($brand === '') {
             jsonResponse(['ok' => false, 'error' => $en ? 'Pick a brand.' : 'اختار ماركة.'], 400);
         }
-        $where = ['d.is_active = 1', 'd.brand = ?'];
+        // الماركة مش حساسة لحالة الحروف (itel / Itel / ITEL)
+        $where = ['d.is_active = 1', 'LOWER(d.brand) = LOWER(?)'];
         $params = [$brand];
         if ($q !== '') {
             $where[] = '(d.model_name LIKE ? OR d.search_key LIKE ?)';
@@ -1883,113 +1884,111 @@ if ($method === 'GET') {
         ]);
     }
 
-    /** لوحة واحدة فيها كل رقم: الرف + العدد لكل نوع — الأدمن بيعدّل في مكانه */
+    /**
+     * لوحة واحدة: كل رقم في سطر — الرف + العدد لكل نوع في عموده.
+     * الأنواع بتيجي من نفس قايمة الأنواع، والعدد بيتكتب مباشرة.
+     */
     if ($action === 'stock_board') {
         // لوحة الرفوف والأرقام للأدمن بس (الموظف بيشوف الرف من البحث)
         if (!$isAdmin) {
             jsonResponse(['ok' => false, 'error' => $en ? 'Admins only.' : 'للمدير بس.'], 403);
         }
         $q = trim((string)($_GET['q'] ?? ''));
-        $rows = [];
-        $sql = '
-            SELECT g.glass_no, g.label AS glass_label, g.shelf_code, g.drawer_label,
-                   s.id AS screen_id, s.type_slug, s.quantity, s.low_stock_threshold
-            FROM screen_glasses g
-            LEFT JOIN screen_glass_links l ON l.glass_no = g.glass_no
-            LEFT JOIN screen_protectors s ON s.id = l.screen_id AND s.is_active = 1
-            WHERE g.is_active = 1
-        ';
-        $params = [];
-        if ($q !== '') {
-            $sql .= ' AND (CAST(g.glass_no AS CHAR) LIKE ? OR g.label LIKE ?
-                      OR g.glass_no IN (SELECT m.glass_no FROM device_glass_map m
-                          INNER JOIN device_models d ON d.id = m.device_id
-                          WHERE d.brand LIKE ? OR d.model_name LIKE ?))';
-            $like = '%' . $q . '%';
-            array_push($params, $like, $like, $like, $like);
-        }
-        $sql .= ' ORDER BY g.glass_no ASC, s.type_slug ASC';
-        $st = $pdo->prepare($sql);
-        $st->execute($params);
-        $typeNames = [];
+
+        // ١) أعمدة الأنواع — أي عدد، وبالترتيب
+        $types = [];
         foreach (screenTypes($pdo) as $t) {
-            $typeNames[$t['slug']] = typeLabel($t, false);
+            $types[] = ['slug' => (string)$t['slug'], 'label' => typeLabel($t, false)];
         }
-        $devs = [];
-        foreach ($pdo->query('SELECT m.glass_no, d.brand, d.model_name FROM device_glass_map m
-                              INNER JOIN device_models d ON d.id = m.device_id AND d.is_active = 1') as $r) {
-            $devs[(int)$r['glass_no']][] = labelForModel($r);
+
+        // ٢) كل رقم + رفّه
+        $rows = [];
+        $stmt = $pdo->query('SELECT glass_no, label, shelf_code, drawer_label FROM screen_glasses WHERE is_active = 1 ORDER BY glass_no ASC');
+        foreach ($stmt->fetchAll() as $r) {
+            $no = (int)$r['glass_no'];
+            $rows[$no] = [
+                'glass_no' => $no,
+                'glass_label' => (string)($r['label'] ?? ''),
+                'shelf_code' => (string)($r['shelf_code'] ?? ''),
+                'drawer_label' => (string)($r['drawer_label'] ?? ''),
+                'device_count' => 0,
+                'devices' => [],
+                'cells' => [],
+                'total' => 0,
+            ];
         }
-        // أجهزة موجودة وملها توافقات: مكان لوحدها، مش متلخبطة مع الرفوف
+
+        // ٣) عدد الأجهزة المتوافقة على كل رقم
+        foreach ($pdo->query('SELECT m.glass_no, d.brand, d.model_name
+                              FROM device_glass_map m
+                              INNER JOIN device_models d ON d.id = m.device_id AND d.is_active = 1
+                              ORDER BY d.brand ASC, d.model_name ASC') as $r) {
+            $no = (int)$r['glass_no'];
+            if (!isset($rows[$no])) {
+                continue;
+            }
+            $rows[$no]['device_count']++;
+            if (count($rows[$no]['devices']) < 40) {
+                $rows[$no]['devices'][] = labelForModel($r);
+            }
+        }
+
+        // ٤) خانة العدد لكل نوع على كل رقم — بنعمل النوع من غير تكرار
+        foreach ($pdo->query('SELECT l.glass_no, s.type_slug, s.id AS screen_id, s.quantity
+                              FROM screen_glass_links l
+                              INNER JOIN screen_protectors s ON s.id = l.screen_id AND s.is_active = 1
+                              ORDER BY s.type_slug ASC, s.id ASC') as $r) {
+            $no = (int)$r['glass_no'];
+            if (!isset($rows[$no])) {
+                continue;
+            }
+            $slug = (string)$r['type_slug'];
+            if (isset($rows[$no]['cells'][$slug])) {
+                continue;
+            }
+            $qty = (int)$r['quantity'];
+            $rows[$no]['cells'][$slug] = [
+                'screen_id' => (int)$r['screen_id'],
+                'quantity' => $qty,
+            ];
+            $rows[$no]['total'] += $qty;
+        }
+
+        $list = array_values($rows);
+        foreach ($list as &$row) {
+            $row['cells'] = $row['cells'] ?: new stdClass();
+        }
+        unset($row);
+
+        // ٥) فلترة بالبحث (رقم / رف / اسم جهاز) — من غير ما نعيد أي استعلام
+        $shelfList = [];
+        if ($q !== '') {
+            $needle = mb_strtolower($q, 'UTF-8');
+            $list = array_values(array_filter($list, function ($row) use ($needle) {
+                $hay = mb_strtolower($row['glass_no'] . ' ' . $row['glass_label'] . ' ' . $row['shelf_code'] . ' ' . $row['drawer_label'] . ' ' . implode(' ', array_slice($row['devices'], 0, 40)), 'UTF-8');
+                return mb_strpos($hay, $needle) !== false;
+            }));
+        }
+        // قايمة الرفوف اللي موجودة فعلًا — للأدمن يختار منها بدل ما يكتب
+        foreach ($pdo->query("SELECT DISTINCT shelf_code FROM screen_glasses WHERE is_active = 1 AND shelf_code <> '' ORDER BY shelf_code ASC") as $r) {
+            $shelfList[] = (string)$r['shelf_code'];
+        }
+
+        // ٦) أجهزة موجودة وملها أي توافق: مكان لوحدها، مش متلخبطة مع الرفوف
         $soloWhere = "d.is_active = 1 AND NOT EXISTS (
             SELECT 1 FROM device_glass_map m
             INNER JOIN screen_glasses g ON g.glass_no = m.glass_no AND g.is_active = 1
             WHERE m.device_id = d.id
         )";
-        $soloParams = [];
-        if ($q !== '') {
-            $soloWhere .= ' AND (d.brand LIKE ? OR d.model_name LIKE ?)';
-            $soloParams = ['%' . $q . '%', '%' . $q . '%'];
-        }
-        $soloTotal = 0;
-        $stc = $pdo->prepare("SELECT COUNT(*) FROM device_models d WHERE $soloWhere");
-        $stc->execute($soloParams);
-        $soloTotal = (int)$stc->fetchColumn();
-        $sts = $pdo->prepare("SELECT d.id, d.brand, d.model_name FROM device_models d
-                              WHERE $soloWhere
-                              ORDER BY d.brand ASC, d.model_name ASC
-                              LIMIT 60 OFFSET 0");
-        $sts->execute($soloParams);
-        $solo = [];
-        foreach ($sts->fetchAll() as $d) {
-            $solo[] = [
-                'device_id' => (int)$d['id'],
-                'label' => labelForModel($d),
-                'brand' => (string)$d['brand'],
-            ];
-        }
-        $seen = [];
-        foreach ($st->fetchAll() as $r) {
-            $no = (int)$r['glass_no'];
-            $key = $no . '|' . (string)($r['screen_id'] ?? '');
-            if (isset($seen[$key])) {
-                continue;
-            }
-            $seen[$key] = true;
-            if (!isset($rows[$no])) {
-                $list = $devs[$no] ?? [];
-                $rows[$no] = [
-                    'glass_no' => $no,
-                    'glass_label' => (string)($r['glass_label'] ?? ''),
-                    'shelf_code' => (string)($r['shelf_code'] ?? ''),
-                    'drawer_label' => (string)($r['drawer_label'] ?? ''),
-                    'device_count' => count($list),
-                    'devices' => array_slice($list, 0, 40),
-                    'types' => [],
-                    'total' => 0,
-                ];
-            }
-            if ($r['screen_id'] !== null) {
-                $qty = (int)$r['quantity'];
-                $rows[$no]['types'][] = [
-                    'screen_id' => (int)$r['screen_id'],
-                    'type_slug' => (string)$r['type_slug'],
-                    'type_label' => $typeNames[$r['type_slug']] ?? (string)$r['type_slug'],
-                    'quantity' => $qty,
-                    'is_low' => $qty <= (int)$r['low_stock_threshold'],
-                ];
-                $rows[$no]['total'] += $qty;
-            }
-        }
-        $list = array_values($rows);
-        usort($list, fn($a, $b) => (int)($a['glass_no'] ?? 0) <=> (int)($b['glass_no'] ?? 0));
+        $soloTotal = (int)$pdo->query("SELECT COUNT(*) FROM device_models d WHERE $soloWhere")->fetchColumn();
+
         jsonResponse([
             'ok' => true,
+            'types' => $types,
+            'shelves' => $shelfList,
             'rows' => $list,
             'count' => count($list),
-            'solo' => $solo,
             'solo_total' => $soloTotal,
-            'group_count' => count($list),
         ]);
     }
 
@@ -2570,6 +2569,40 @@ if ($action === 'link_glass_screen') {
     jsonResponse(['ok' => true, 'glass' => glassDetail($pdo, $no)]);
 }
 
+/** اسم جهاز جديد = رقم زجاجة لوحده على طول، عشان يبقى له رف وعدد */
+function giveDeviceNumber(PDO $pdo, int $deviceId): int
+{
+    $chk = $pdo->prepare('SELECT glass_no FROM device_glass_map WHERE device_id = ? ORDER BY glass_no ASC LIMIT 1');
+    $chk->execute([$deviceId]);
+    $have = $chk->fetchColumn();
+    if ($have !== false && $have !== null) {
+        return (int)$have;
+    }
+    $dev = $pdo->prepare('SELECT brand, model_name FROM device_models WHERE id = ? LIMIT 1');
+    $dev->execute([$deviceId]);
+    $row = $dev->fetch();
+    if (!$row) {
+        return 0;
+    }
+    $no = nextGlassNumber($pdo);
+    $pdo->prepare('INSERT INTO screen_glasses (glass_no, label, is_active, created_at) VALUES (?, ?, 1, ?)')
+        ->execute([$no, labelForModel($row), date('Y-m-d H:i:s')]);
+    $pdo->prepare('INSERT INTO device_glass_map (device_id, glass_no) VALUES (?, ?)')
+        ->execute([$deviceId, $no]);
+    return $no;
+}
+
+/** ماركة جديدة: بتتضاف أول ما تحطّ فيها اسم جهاز */
+if ($action === 'add_brand') {
+    $brand = trim((string)($input['brand'] ?? ''));
+    if ($brand === '') {
+        jsonResponse(['ok' => false, 'error' => $en ? 'Type the brand name.' : 'اكتب اسم الماركة.'], 400);
+    }
+    $exists = $pdo->prepare('SELECT COUNT(*) FROM device_models WHERE LOWER(brand) = LOWER(?)');
+    $exists->execute([$brand]);
+    jsonResponse(['ok' => true, 'brand' => $brand, 'devices' => (int)$exists->fetchColumn()]);
+}
+
 if ($action === 'save_model') {
     $brand = trim((string)($input['brand'] ?? ''));
     $modelName = trim((string)($input['model_name'] ?? ''));
@@ -2640,6 +2673,13 @@ if ($action === 'save_model') {
     // a phone typed by hand still inherits the number of the same model if we already know it
     foreach (inheritGlassByModelName($pdo, $id, $brand, $modelName) as $no) {
         $glassNumbers[] = $no;
+    }
+    // اسم جديد ملوش رقم: بياخد رقم لوحده على طول، عشان يبقى له رف وعدد
+    if (!$glassNumbers) {
+        $own = giveDeviceNumber($pdo, $id);
+        if ($own > 0) {
+            $glassNumbers[] = $own;
+        }
     }
     // compatibility comes from an existing device (same glass) or a picked protector — never from the screen size
     $linked = 0;

@@ -39,6 +39,7 @@ class Database
             self::seedScreenCatalog(self::$pdo);
             self::migrateLegacyProtectors(self::$pdo);
             self::importScreensSeed(self::$pdo);
+            self::ensureDeviceNames(self::$pdo);
             return self::$pdo;
         }
 
@@ -70,6 +71,7 @@ class Database
             self::seedScreenCatalog(self::$pdo);
             self::migrateLegacyProtectors(self::$pdo);
             self::importScreensSeed(self::$pdo);
+            self::ensureDeviceNames(self::$pdo);
         } catch (PDOException $e) {
             if (strpos($e->getMessage(), '1049') !== false || stripos($e->getMessage(), 'Unknown database') !== false) {
                 $dsnServer = sprintf('mysql:host=%s;port=%s;charset=%s', DB_HOST, DB_PORT, DB_CHARSET);
@@ -697,6 +699,86 @@ class Database
             $pdo->exec("INSERT INTO settings (setting_key, setting_value) VALUES ('screens_catalog_seeded', '3')");
         } catch (Throwable $e) {
             // marker is only an optimisation
+        }
+    }
+
+    /**
+     * كتالوج أسماء الأجهزة: بيتزرع من database/names/device_names.tsv،
+     * وبيشتغل على المتجر الموجود كمان (مش بس التثبيت الجديد)، عشان الأدمن
+     * يلاقي كل أسماء الموبايلات جاهزة بالمـاركة. بيزوّد اللي ناقص بس.
+     */
+    public static function ensureDeviceNames(PDO $pdo): void
+    {
+        $file = APP_ROOT . '/database/names/device_names.tsv';
+        if (!is_file($file)) {
+            return;
+        }
+        try {
+            $pdo->query('SELECT COUNT(*) FROM `device_models`')->fetchColumn();
+        } catch (Throwable $e) {
+            return;
+        }
+        // إصدار الكتالوج: لو الماركر موجود، مفيش لازمة نعيد كل مرة
+        $version = (string)@filesize($file) . '-' . (string)@filemtime($file);
+        try {
+            $row = $pdo->prepare("SELECT setting_value FROM settings WHERE setting_key = 'device_names_version' LIMIT 1");
+            $row->execute();
+            if ((string)$row->fetchColumn() === $version) {
+                return;
+            }
+        } catch (Throwable $e) {
+            // مفيش جدول settings: نكمل، الإدخال نفسه آمن (INSERT OR IGNORE)
+        }
+
+        $sqlite = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite';
+        $lines = @file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
+        $batch = [];
+        $flush = function (array $batch) use ($pdo, $sqlite): void {
+            if (empty($batch)) {
+                return;
+            }
+            $values = implode(',', array_fill(0, count($batch), '(?,?,?)'));
+            $lead = $sqlite ? 'INSERT OR IGNORE' : 'INSERT IGNORE';
+            $stmt = $pdo->prepare("$lead INTO device_models (brand, model_name, search_key) VALUES $values");
+            $flat = [];
+            foreach ($batch as $pair) {
+                $flat[] = $pair[0];
+                $flat[] = $pair[1];
+                $flat[] = mb_strtolower($pair[0] . ' ' . $pair[1], 'UTF-8');
+            }
+            try {
+                $stmt->execute($flat);
+            } catch (Throwable $e) {
+                error_log('device names seed: ' . $e->getMessage());
+            }
+        };
+        foreach ($lines as $line) {
+            if ($line !== '' && $line[0] === '#') {
+                continue;
+            }
+            $parts = explode("\t", $line);
+            if (count($parts) < 2) {
+                continue;
+            }
+            $brand = trim($parts[0]);
+            $name = trim($parts[1]);
+            if ($brand === '' || $name === '') {
+                continue;
+            }
+            $batch[] = [$brand, $name];
+            if (count($batch) >= 300) {
+                $flush($batch);
+                $batch = [];
+            }
+        }
+        $flush($batch);
+
+        try {
+            $pdo->exec("DELETE FROM settings WHERE setting_key = 'device_names_version'");
+            $ins = $pdo->prepare("INSERT INTO settings (setting_key, setting_value) VALUES ('device_names_version', ?)");
+            $ins->execute([$version]);
+        } catch (Throwable $e) {
+            // الماركر تحسين بس
         }
     }
 

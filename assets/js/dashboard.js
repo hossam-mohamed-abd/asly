@@ -2295,15 +2295,12 @@
     const box = document.getElementById("scrTypeList");
     if (!box) return;
     box.innerHTML = SCR.types.map(t => {
-      const prices = Number(t.sell_price) > 0
-        ? `<span class="scr-type-price"><b>${tr("سعر واحد", "One price")}</b> ${fmtMoney(t.sell_price)}</span>`
-        : `<span class="scr-type-price is-empty">${tr("مفيش سعر", "No price")}</span>`;
-      // السعر بيتعدل في مكانه — من غير أي شاشة تانية
+      // سطر واحد: اسم النوع + سعره — مفيش تقسيم ولا تفاصيل زيادة
       return `
         <div class="scr-type-row" data-type-row="${esc(t.slug)}">
           <div class="scr-type-info">
             <strong>${esc(t.label)}</strong>
-            <span class="scr-type-meta">${t.screens} ${tr("اسكرينة", "screens")} • ${t.units} ${tr("قطعة", "pcs")}</span>
+            <span class="scr-type-meta">${tr("اسكرينة", "screen")} · ${Number(t.sell_price) > 0 ? fmtMoney(t.sell_price) : tr("مفيش سعر", "no price")}</span>
           </div>
           <div class="scr-type-actions">
             <input type="number" min="0" step="0.01" class="form-control scr-type-price-in"
@@ -2653,7 +2650,7 @@
     const box = document.getElementById("scrBrandList");
     if (!box) return;
     box.innerHTML = BRW.brandList.map(b => `
-      <button type="button" class="scr-brand-chip${b.brand === BRW.brand ? " is-active" : ""}" data-brand="${esc(b.brand)}">
+      <button type="button" class="scr-brand-chip${String(b.brand).toLowerCase() === String(BRW.brand).toLowerCase() ? " is-active" : ""}" data-brand="${esc(b.brand)}">
         <span>${esc(b.brand)}</span>
         <em>${b.total}</em>
         ${b.stocked ? `<i class="fa-solid fa-circle-check" title="${tr("فيه اسكرينات", "has screens")}"></i>` : ""}
@@ -2828,9 +2825,11 @@
       DEV_LINKS.length = 0;
       paintPickedChips("scrDevLinkChips", DEV_LINKS);
       await loadScreensMeta();
-      // الجهاز الجديد يظهر على طول في ماركته
+      // الجهاز الجديد يظهر على طول في ماركته، ولو أخد رقم جديد يبان في لوحة الرفوف
       BRW.brand = brand;
       await loadBrandList();
+      await loadBrandDevices(1);
+      await loadStockBoard();
       paintDeviceCount();
     } catch (err) {
       showToast(err.message, true);
@@ -2877,8 +2876,8 @@
   }
 
 
-  /* ================= لوحة الرفوف: كل رقم في سطر، والعدد والرف بيتعدلوا في مكانهم ================= */
-  const BRD = { rows: [], q: "", shown: 40 };
+  /* ================= لوحة الرفوف: جدول واحد — الرف وعدد كل نوع في عموده ================= */
+  const BRD = { rows: [], types: [], shelves: [], q: "", shown: 60, emptyOnly: false };
 
   async function loadStockBoard() {
     const box = document.getElementById("scrBoard");
@@ -2887,109 +2886,171 @@
     try {
       const res = await apiFetch(`api/screens.php?action=stock_board${BRD.q ? "&q=" + encodeURIComponent(BRD.q) : ""}`);
       BRD.rows = res.rows || [];
-      BRD.solo = res.solo || [];
-      BRD.soloTotal = res.solo_total || 0;
+      BRD.types = res.types || [];
+      BRD.shelves = res.shelves || [];
+      paintBoardHead();
       paintStockBoard();
-      paintSoloList();
     } catch (err) {
       box.innerHTML = "";
     }
   }
 
+  /** رأس الجدول: الرف | الرقم | الأجهزة | نوع نوع نوع … | الإجمالي | حفظ */
+  function paintBoardHead() {
+    const head = document.getElementById("scrBoardHead");
+    if (!head) return;
+    head.innerHTML = `
+      <span class="scr-th scr-th-shelf">${tr("الرف", "Shelf")}</span>
+      <span class="scr-th scr-th-no">${tr("الرقم", "#")}</span>
+      <span class="scr-th scr-th-dev">${tr("الاسم والأجهزة", "Name & devices")}</span>
+      ${BRD.types.map(t => `<span class="scr-th scr-th-qty">${esc(t.label)}</span>`).join("")}
+      <span class="scr-th scr-th-total">${tr("الإجمالي", "Total")}</span>
+      <span class="scr-th scr-th-save"></span>`;
+  }
+
   function paintStockBoard() {
     const box = document.getElementById("scrBoard");
     if (!box) return;
-    if (!BRD.rows.length) {
-      box.innerHTML = `<p class="scr-hint">${tr("مفيش نتيجة — جرّب رقم أو اسم تاني", "Nothing found — try another number or name")}</p>`;
-      return;
+    const toolbar = document.getElementById("scrBoardToolbar");
+    const emptyCount = BRD.rows.filter(r => !r.shelf_code).length;
+    if (toolbar) {
+      toolbar.innerHTML = `
+        <span class="scr-hint">${BRD.rows.length} ${tr("رقم", "numbers")} · ${emptyCount} ${tr("من غير رف", "without a shelf")}</span>
+        ${emptyCount ? `<button type="button" class="btn btn-ghost btn-sm" id="btnFillShelves">
+          <i class="fa-solid fa-wand-magic-sparkles"></i> ${tr("اللي من غير رف خليه " + BRD.shelves[0] + "؟", "Put the shelf-less on " + (BRD.shelves[0] || "?"))}
+        </button>` : ""}`;
+      document.getElementById("btnFillShelves")?.addEventListener("click", fillEmptyShelves);
     }
+
     const rows = BRD.rows.slice(0, BRD.shown);
-    box.innerHTML = rows.map(r => {
-      const types = (r.types || []).map(t => `
-        <label class="scr-qty-cell">
-          <span class="scr-qty-type">${esc(t.type_label)}</span>
-          <input type="number" min="0" step="1" class="form-control scr-qty-input"
-                 data-qty-id="${t.screen_id}" value="${t.quantity}">
-        </label>`).join("") || `<span class="scr-qty-none">${tr("مفيش اسكرينة على الرقم ده", "no screen on this number")}</span>`;
-      return `<div class="scr-board-row" data-board-no="${r.glass_no}">
-        <div class="scr-board-no">#${r.glass_no}</div>
-        <div class="scr-board-name">
-          <strong>${esc(r.glass_label || "")}</strong>
-          <span>${r.device_count} ${tr("جهاز", "devices")}</span>
-        </div>
-        <div class="scr-board-qty">${types}</div>
-        <div class="scr-board-shelf">
-          <input type="text" class="form-control scr-shelf-input" data-shelf-no="${r.glass_no}" value="${esc(r.shelf_code || "")}" placeholder="رف">
-          <input type="text" class="form-control scr-shelf-input" data-drawer-no="${r.glass_no}" value="${esc(r.drawer_label || "")}" placeholder="درج">
-        </div>
-        <div class="scr-board-total">
-          <b>${r.total}</b>
-          <span>${tr("قطعة", "pcs")}</span>
-        </div>
-        <button type="button" class="btn btn-teal btn-sm" data-board-save="${r.glass_no}">
-          <i class="fa-solid fa-floppy-disk"></i> ${tr("حفظ", "Save")}
-        </button>
-      </div>`;
-    }).join("");
-    const more = document.getElementById("scrBoardMore");
-    if (more) {
-      more.innerHTML = BRD.rows.length > BRD.shown
-        ? `<button type="button" class="btn btn-ghost btn-sm" id="btnBoardMore">${tr("اعرض أكتر", "Show more")}</button>`
-        : "";
-      document.getElementById("btnBoardMore")?.addEventListener("click", () => {
-        BRD.shown += 40;
-        paintStockBoard();
-      });
-    }
-    box.querySelectorAll("[data-board-save]").forEach(btn => {
-      btn.addEventListener("click", () => saveBoardRow(Number(btn.getAttribute("data-board-save"))));
-    });
-  }
-
-  /* أجهزة ملهاش توافقات: كل واحد سطر لوحده، وربطه برقم بيحصل من نفس السطر */
-  const SOLO = { q: "", shown: 30 };
-
-  function paintSoloList() {
-    const box = document.getElementById("scrSoloList");
-    if (!box) return;
-    const all = (BRD.solo || []).filter(d => !SOLO.q || String(d.label).toLowerCase().includes(SOLO.q.toLowerCase()));
-    const rows = all.slice(0, SOLO.shown);
-    const count = document.getElementById("scrSoloCount");
-    if (count) count.textContent = `${BRD.soloTotal || all.length} ${tr("جهاز", "devices")}`;
     if (!rows.length) {
-      box.innerHTML = `<p class="scr-hint">${tr("كل الأجهزة ليها توافقات — مفيش حاجة هنا", "Every device has compatibility — nothing here")}</p>`;
-      const more0 = document.getElementById("scrSoloMore");
+      box.innerHTML = `<p class="scr-hint">${tr("مفيش نتيجة — جرّب رقم أو رف أو اسم تاني", "Nothing found — try another number, shelf or name")}</p>`;
+      const more0 = document.getElementById("scrBoardMore");
       if (more0) more0.innerHTML = "";
       return;
     }
-    box.innerHTML = rows.map(d => `<div class="scr-board-row is-solo" data-solo-row="${d.device_id}">
-        <div class="scr-board-no"><i class="fa-solid fa-user"></i></div>
-        <div class="scr-board-name">
-          <strong>${esc(d.label)}</strong>
-          <span>${tr("لوحده — مفيش توافقات", "on its own — no compatibility")}</span>
+    box.innerHTML = rows.map(r => {
+      const cells = BRD.types.map(t => {
+        const c = (r.cells || {})[t.slug];
+        if (!c) {
+          return `<label class="scr-td scr-td-qty is-none" title="${tr("مفيش اسكرينة من النوع ده على الرقم", "no screen of this type on this number")}">
+            <span>—</span></label>`;
+        }
+        return `<label class="scr-td scr-td-qty">
+          <input type="number" min="0" step="1" class="form-control scr-qty-input"
+                 data-cell="${r.glass_no}:${esc(t.slug)}" data-screen="${c.screen_id}"
+                 value="${c.quantity}" inputmode="numeric">
+        </label>`;
+      }).join("");
+      return `<div class="scr-row ${r.shelf_code ? "" : "is-noshelf"}" data-row="${r.glass_no}">
+        <div class="scr-td scr-td-shelf">
+          <input type="text" class="form-control scr-shelf-input" list="scrShelfOptions"
+                 data-shelf-row="${r.glass_no}" value="${esc(r.shelf_code || "")}"
+                 placeholder="${tr("رف", "shelf")}">
         </div>
-        <div class="scr-board-qty"><span class="scr-qty-none">${tr("مش مربوط بأي رقم", "not linked to a number")}</span></div>
-        <div class="scr-board-shelf">
-          <input type="number" min="0" step="1" class="form-control scr-shelf-input"
-                 data-solo-no="${d.device_id}" placeholder="${tr("رقم موجود", "number")}">
+        <div class="scr-td scr-td-no">#${r.glass_no}</div>
+        <div class="scr-td scr-td-dev">
+          <strong>${esc(r.glass_label || "")}</strong>
+          <span>${r.device_count} ${tr("جهاز متوافق", "compatible")}</span>
         </div>
-        <div class="scr-board-total"><b>0</b><span>${tr("قطعة", "pcs")}</span></div>
-        <button type="button" class="btn btn-teal btn-sm" data-solo-save="${d.device_id}">
-          <i class="fa-solid fa-link"></i> ${tr("اربطه", "Link")}
-        </button>
-      </div>`).join("");
-    box.querySelectorAll("[data-solo-save]").forEach(btn => {
-      btn.addEventListener("click", () => linkSoloDevice(Number(btn.getAttribute("data-solo-save"))));
+        ${cells}
+        <div class="scr-td scr-td-total"><b>${r.total}</b></div>
+        <div class="scr-td scr-td-save">
+          <button type="button" class="btn btn-teal btn-sm" data-row-save="${r.glass_no}">
+            <i class="fa-solid fa-floppy-disk"></i>
+          </button>
+        </div>
+      </div>`;
+    }).join("") + `<datalist id="scrShelfOptions">${BRD.shelves.map(sc => `<option value="${esc(sc)}">`).join("")}</datalist>`;
+
+    box.querySelectorAll("[data-row-save]").forEach(btn => {
+      btn.addEventListener("click", () => saveBoardRow(Number(btn.getAttribute("data-row-save"))));
     });
-    const more = document.getElementById("scrSoloMore");
-    if (more) {
-      more.innerHTML = all.length > SOLO.shown
-        ? `<button type="button" class="btn btn-ghost btn-sm" id="btnSoloMore">${tr("اعرض أكتر", "Show more")} (${all.length - SOLO.shown})</button>`
-        : "";
-      document.getElementById("btnSoloMore")?.addEventListener("click", () => {
-        SOLO.shown += 30;
-        paintSoloList();
+    // العدد على طول في نفس الخانة: تغيير الرقم بيحدّث الإجمالي قبل الحفظ
+    box.querySelectorAll("[data-cell]").forEach(inp => {
+      inp.addEventListener("input", () => {
+        const rowNo = Number(String(inp.getAttribute("data-cell")).split(":")[0]);
+        const row = BRD.rows.find(r => r.glass_no === rowNo);
+        const el = box.querySelector(`[data-row="${rowNo}"] .scr-td-total b`);
+        if (!row || !el) return;
+        let sum = 0;
+        box.querySelectorAll(`[data-row="${rowNo}"] [data-cell]`).forEach(i => { sum += Number(i.value) || 0; });
+        el.textContent = sum;
       });
+    });
+    const more = document.getElementById("scrBoardMore");
+    if (more) {
+      more.innerHTML = BRD.rows.length > BRD.shown
+        ? `<button type="button" class="btn btn-ghost btn-sm" id="btnBoardMore">${tr("اعرض أكتر", "Show more")} (${BRD.rows.length - BRD.shown})</button>`
+        : "";
+      document.getElementById("btnBoardMore")?.addEventListener("click", () => {
+        BRD.shown += 60;
+        paintStockBoard();
+      });
+    }
+  }
+
+  /** اللي من غير رف: بياخدوا أول رف موجود في اللوحة — بزر واحد */
+  async function fillEmptyShelves() {
+    const shelf = (BRD.shelves || [])[0] || "";
+    if (!shelf) {
+      showToast(tr("اكتب رف في خانة أي سطر الأول", "Type a shelf in any row first"), true);
+      return;
+    }
+    const jobs = BRD.rows.filter(r => !r.shelf_code).map(r => {
+      const fd = new FormData();
+      fd.set("action", "set_shelf");
+      fd.set("glass_no", String(r.glass_no));
+      fd.set("shelf_code", shelf);
+      return apiFetch("api/screens.php", { method: "POST", body: fd });
+    });
+    try {
+      await Promise.all(jobs);
+      showToast(tr(`اتحفظ: ${jobs.length} رقم على رف ${shelf}`, `${jobs.length} numbers on shelf ${shelf}`));
+      await loadStockBoard();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  /** حفظ سطر واحد: الرف + العدد لكل نوع اللي اتغيّر */
+  async function saveBoardRow(no) {
+    const row = BRD.rows.find(r => Number(r.glass_no) === Number(no));
+    if (!row) return;
+    const jobs = [];
+    BRD.types.forEach(t => {
+      const c = (row.cells || {})[t.slug];
+      const inp = document.querySelector(`[data-cell="${no}:${t.slug}"]`);
+      if (!c || !inp) return;
+      const want = Number(inp.value);
+      if (Number.isFinite(want) && want !== Number(c.quantity)) {
+        const fd = new FormData();
+        fd.set("action", "set_qty");
+        fd.set("id", String(c.screen_id));
+        fd.set("quantity", String(Math.max(0, want)));
+        jobs.push(apiFetch("api/screens.php", { method: "POST", body: fd }));
+      }
+    });
+    const shelfEl = document.querySelector(`[data-shelf-row="${no}"]`);
+    const shelf = shelfEl ? shelfEl.value.trim() : row.shelf_code;
+    if (shelf !== row.shelf_code) {
+      const fd = new FormData();
+      fd.set("action", "set_shelf");
+      fd.set("glass_no", String(no));
+      fd.set("shelf_code", shelf);
+      fd.set("drawer_label", row.drawer_label || "");
+      jobs.push(apiFetch("api/screens.php", { method: "POST", body: fd }));
+    }
+    if (!jobs.length) {
+      showToast(tr("مفيش حاجة اتغيرت", "Nothing changed"));
+      return;
+    }
+    try {
+      await Promise.all(jobs);
+      showToast(tr(`الرقم ${no} اتحفظ`, `Number ${no} saved`));
+      await loadStockBoard();
+    } catch (err) {
+      showToast(err.message, true);
     }
   }
 
@@ -3056,18 +3117,33 @@
     document.getElementById("scrBoardSearch")?.addEventListener("input", e => {
       window.clearTimeout(brdTimer);
       const q = e.currentTarget.value.trim();
-      brdTimer = window.setTimeout(() => { BRD.q = q; BRD.shown = 40; loadStockBoard(); }, 220);
+      brdTimer = window.setTimeout(() => { BRD.q = q; BRD.shown = 60; loadStockBoard(); }, 220);
     });
     document.getElementById("btnBoardRefresh")?.addEventListener("click", () => loadStockBoard());
-    document.getElementById("scrSoloSearch")?.addEventListener("input", e => {
-      SOLO.q = e.currentTarget.value.trim();
-      SOLO.shown = 30;
-      paintSoloList();
-    });
     loadStockBoard();
 
     /* ١ إضافة جهاز */
     document.getElementById("scrAddDeviceForm")?.addEventListener("submit", submitAddDevice);
+    document.getElementById("scrAddBrandForm")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const name = (document.getElementById("scrBrandNew")?.value || "").trim();
+      if (!name) return;
+      // الماركة بتوجد أول ما تحطّ فيها اسم جهاز — بنجهزها ونختارها على طول
+      const sel = document.getElementById("scrDevBrand");
+      if (sel && ![...sel.options].some(o => o.value.toLowerCase() === name.toLowerCase())) {
+        const opt = document.createElement("option");
+        opt.value = name;
+        opt.textContent = name;
+        sel.appendChild(opt);
+      }
+      if (sel) sel.value = name;
+      BRW.brand = name;
+      paintBrandList();
+      await loadBrandDevices(1);
+      document.getElementById("scrBrandNew").value = "";
+      document.getElementById("scrDevModel")?.focus();
+      showToast(tr(`ماركة ${name} جاهزة — اكتب اسم الجهاز`, `${name} ready — type the device name`));
+    });
     let brTimer = 0;
     document.getElementById("scrBrandDeviceSearch")?.addEventListener("input", e => {
       window.clearTimeout(brTimer);

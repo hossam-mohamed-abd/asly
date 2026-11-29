@@ -679,16 +679,16 @@ $jsConfig = [
       <section class="tab-panel" id="tab-screens">
         <div class="screens-wrap scr-simple">
 
-          <!-- ١ · بحث: الموظف بيكتب اسم الجهاز ويطلعله رفه -->
+          <!-- ١ · البحث: بنكتب اسم الجهاز، بنشوفه، وبنعرف رفّه -->
           <div class="scr-hero scr-locator">
             <div class="scr-hero-head">
-              <h2><i class="fa-solid fa-location-dot"></i> <?= $en ? 'Where is the screen?' : 'الاسكرينة فين؟' ?></h2>
-              <p><?= $en ? 'Type the device name — the shelf comes up.' : 'اكتب اسم الجهاز وهقولك الاسكرينة في رف كام.' ?></p>
+              <h2><i class="fa-solid fa-location-dot"></i> <?= $en ? 'Device name → shelf' : 'اسم الجهاز → رفّه' ?></h2>
+              <p><?= $en ? 'Type any device name, pick it, and you get its shelf.' : 'اكتب اسم أي جهاز، اختاره، وهتلاقي رفّه.' ?></p>
             </div>
             <div class="scr-search-row">
               <div class="scr-search-field">
                 <i class="fa-solid fa-magnifying-glass"></i>
-                <input type="text" id="screenModelSearch" autocomplete="off" placeholder="<?= $en ? 'iPhone 15 · A54 · Realme C53 · Oppo …' : 'ايفون 15 · A54 · ريلمي سي 53 · اوبو …' ?>">
+                <input type="text" id="screenModelSearch" autocomplete="off" placeholder="<?= $en ? 'iPhone 15 · A54 · Realme C53 · Itel A60 …' : 'ايفون 15 · A54 · ريلمي سي 53 · ايتل A60 …' ?>">
                 <button type="button" id="btnScreenSearchClear"><i class="fa-solid fa-xmark"></i></button>
               </div>
             </div>
@@ -696,45 +696,30 @@ $jsConfig = [
           </div>
 
           <?php if ($isAdmin): ?>
-          <!-- ٢ · كل حاجة في جدول واحد: الرف + العدد + الأنواع. التعديل في مكانه -->
+          <!-- ٢ · كل حاجة في جدول واحد: الرف + الأنواع + العدد -->
           <div class="scr-block">
             <div class="scr-block-head">
-              <h3><i class="fa-solid fa-boxes-stacked"></i> <?= $en ? 'Shelf & quantity — edit right here' : 'الرف والعدد — عدّل هنا على طول' ?></h3>
-              <span class="scr-hint"><?= $en ? 'Type the quantity and the shelf, then press Save in the same row.' : 'اكتب العدد والرف، واضغط حفظ في نفس السطر.' ?></span>
+              <h3><i class="fa-solid fa-warehouse"></i> <?= $en ? 'Shelf & quantity — edit right here' : 'الرف والعدد — عدّل هنا على طول' ?></h3>
+              <span class="scr-hint"><?= $en ? 'Pick the shelf, then type the quantity next to each type. One Save per row.' : 'اختار الرف، واكتب العدد قدام النوع. حفظ واحد في السطر.' ?></span>
             </div>
-            <div class="scr-search-row" style="margin-bottom:10px;">
+            <div id="scrBoardToolbar"></div>
+            <div class="scr-table-head" id="scrBoardHead"></div>
+            <div class="scr-table-body" id="scrBoard"></div>
+            <div class="scr-search-row scr-table-foot">
               <div class="scr-search-field">
                 <i class="fa-solid fa-magnifying-glass"></i>
-                <input type="text" id="scrBoardSearch" autocomplete="off" placeholder="<?= $en ? 'Search by number, device or shelf…' : 'ابحث بالرقم، بالجهاز، أو بالرف…' ?>">
+                <input type="text" id="scrBoardSearch" autocomplete="off" placeholder="<?= $en ? 'Search a shelf, a number or a device…' : 'ابحث برف، برقم، أو باسم جهاز…' ?>">
               </div>
               <button type="button" class="btn btn-ghost btn-sm" id="btnBoardRefresh"><i class="fa-solid fa-rotate"></i></button>
             </div>
-            <div class="scr-board" id="scrBoard"></div>
             <div class="scr-pager" id="scrBoardMore"></div>
           </div>
 
-          <!-- ٢-ب · أجهزة موجودة وملها توافقات: مكان لوحدها، كل واحد مجموعة لوحده -->
-          <div class="scr-block" id="scrSoloBlock">
-            <div class="scr-block-head">
-              <h3><i class="fa-solid fa-user-tag"></i> <?= $en ? 'Devices with no compatibility — each on its own' : 'أجهزة ملهاش توافقات — كل واحد لوحده' ?></h3>
-              <span class="scr-hint"><?= $en ? 'A device with nobody else on its screen gets its own row here.' : 'أي جهاز مالوش توافقات بيقف هنا لوحده، ومش بيتلخبط مع الرفوف.' ?></span>
-            </div>
-            <div class="scr-search-row" style="margin-bottom:10px;">
-              <div class="scr-search-field">
-                <i class="fa-solid fa-magnifying-glass"></i>
-                <input type="text" id="scrSoloSearch" autocomplete="off" placeholder="<?= $en ? 'Search the device name…' : 'ابحث باسم الجهاز…' ?>">
-              </div>
-              <span class="scr-hint" id="scrSoloCount"></span>
-            </div>
-            <div class="scr-board" id="scrSoloList"></div>
-            <div class="scr-pager" id="scrSoloMore"></div>
-          </div>
-
-          <!-- ٣ · الأجهزة: ماركة ← أجهزة بأسمائها -->
+          <!-- ٣ · الأجهزة: ماركة ← أجهزتها كلها -->
           <div class="scr-block">
             <div class="scr-block-head">
-              <h3><i class="fa-solid fa-mobile-screen"></i> <?= $en ? 'Devices' : 'الأجهزة' ?></h3>
-              <span class="scr-hint"><?= $en ? 'Pick a brand → every device by its name → add the device you sell.' : 'اختار ماركة → كل أجهزتها بأسمائها → ضيف اللي بتبيعه.' ?></span>
+              <h3><i class="fa-solid fa-mobile-screen"></i> <?= $en ? 'Devices — all brands, all names' : 'الأجهزة — كل الماركات وكل أسمائها' ?></h3>
+              <span class="scr-hint"><?= $en ? 'Pick a brand, then scroll its devices or search inside it.' : 'اختار ماركة، وبعدين اتفرج على أجهزتها أو ابحث جواها.' ?></span>
             </div>
             <div class="scr-brand-browser">
               <div class="scr-brand-list" id="scrBrandList"></div>
@@ -752,51 +737,50 @@ $jsConfig = [
             </div>
 
             <form id="scrAddDeviceForm" class="scr-add-inline">
-              <strong><i class="fa-solid fa-plus"></i> <?= $en ? 'Add a device' : 'ضيف جهاز' ?></strong>
+              <strong><i class="fa-solid fa-plus"></i> <?= $en ? 'Add a device name' : 'ضيف اسم جهاز' ?></strong>
               <div class="scr-add-fields">
                 <select name="brand" id="scrDevBrand" class="form-control" required>
                   <option value=""><?= $en ? 'Brand' : 'الماركة' ?></option>
                 </select>
-                <input type="text" name="model_name" id="scrDevModel" class="form-control" required placeholder="<?= $en ? 'Model — Galaxy A15, Redmi Note 14…' : 'الموديل — Galaxy A15، Redmi Note 14…' ?>">
-                <input type="text" id="scrDevLinkSearch" class="form-control" autocomplete="off" placeholder="<?= $en ? 'Same screen as… (optional)' : 'نفس اسكرينة… (اختياري)' ?>">
+                <input type="text" name="model_name" id="scrDevModel" class="form-control" required placeholder="<?= $en ? 'Model — Galaxy A15, Redmi Note 14, Hot 70…' : 'الموديل — Galaxy A15، Redmi Note 14، Hot 70…' ?>">
                 <button type="submit" class="btn btn-teal"><i class="fa-solid fa-plus"></i> <?= $en ? 'Add' : 'أضف' ?></button>
               </div>
-              <div class="scr-model-results" id="scrDevLinkResults"></div>
-              <div class="scr-chips" id="scrDevLinkChips"></div>
+              <p class="scr-hint"><?= $en ? 'A new name gets its own number automatically, so you can put a shelf on it right away.' : 'أي اسم جديد بياخد رقم لوحده على طول، فتقدر تحطّله رف من ساعتها.' ?></p>
               <p class="scr-hint" id="scrDevCount"></p>
+            </form>
+
+            <form id="scrAddBrandForm" class="scr-add-inline">
+              <strong><i class="fa-solid fa-tags"></i> <?= $en ? 'Add a brand' : 'ضيف ماركة' ?></strong>
+              <div class="scr-add-fields">
+                <input type="text" name="brand" id="scrBrandNew" class="form-control" required placeholder="<?= $en ? 'Brand name — Zeuscom, Nothing…' : 'اسم الماركة — زيوسكوم، ناثينج…' ?>">
+                <button type="submit" class="btn btn-ghost"><i class="fa-solid fa-plus"></i> <?= $en ? 'Add brand' : 'ضيف الماركة' ?></button>
+              </div>
             </form>
           </div>
 
-          <!-- ٤ · الأنواع: اسم + سعر، أي عدد -->
+          <!-- ٤ · الأنواع: سطر واحد لكل نوع، سعر واحد، من غير أي تقسيم -->
           <div class="scr-block">
             <div class="scr-block-head">
-              <h3><i class="fa-solid fa-layer-group"></i> <?= $en ? 'Screen types' : 'أنواع الاسكرينات' ?></h3>
-              <span class="scr-hint"><?= $en ? 'Name and price. As many as you want.' : 'اسم وسعر، بالعدد اللي انت عايزه.' ?></span>
+              <h3><i class="fa-solid fa-layer-group"></i> <?= $en ? 'Screen types & price' : 'أنواع الاسكرينات وسعرها' ?></h3>
+              <span class="scr-hint"><?= $en ? 'One line per type: name and price. That is all.' : 'سطر لكل نوع: اسمه وسعره. وخلاص.' ?></span>
             </div>
             <div class="scr-type-list" id="scrTypeList"></div>
             <form id="screenTypeForm" class="scr-add-fields">
-              <input type="hidden" name="slug" id="scrTypeSlug" value="">
-              <input type="text" name="name_ar" id="scrTypeAr" class="form-control" placeholder="<?= $en ? 'Type name' : 'اسم النوع' ?>" required>
-              <input type="number" step="0.01" min="0" name="sell_price" id="scrTypeSell" class="form-control" placeholder="<?= $en ? 'Sell price' : 'سعر البيع' ?>">
-              <input type="number" step="0.01" min="0" name="cost_price" id="scrTypeCost" class="form-control" placeholder="<?= $en ? 'Cost' : 'التكلفة' ?>">
-              <button type="submit" class="btn btn-teal"><i class="fa-solid fa-floppy-disk"></i> <?= $en ? 'Save type' : 'حفظ النوع' ?></button>
+              <input type="text" name="name_ar" id="scrTypeAr" class="form-control" required placeholder="<?= $en ? 'Type name — HD, Panda…' : 'اسم النوع — HD، باندا…' ?>">
+              <input type="number" name="sell_price" id="scrTypeSell" class="form-control" min="0" step="0.01" placeholder="<?= $en ? 'Price' : 'السعر' ?>">
+              <button type="submit" class="btn btn-teal"><i class="fa-solid fa-plus"></i> <?= $en ? 'Add type' : 'ضيف نوع' ?></button>
             </form>
           </div>
 
-          <!-- ٥ · الاسكرينات الناقصة + الاكسل -->
+          <!-- ٥ · الناقص: اسكرينات خلصت أو مش موجودة -->
           <div class="scr-block">
             <div class="scr-block-head">
-              <h3><i class="fa-solid fa-file-excel"></i> <?= $en ? 'Screens we do not have' : 'اسكرينات مش عندنا' ?></h3>
-              <a class="btn btn-gold btn-sm" id="btnExportMissing" href="api/screens.php?action=export_missing" download><i class="fa-solid fa-file-arrow-down"></i> <?= $en ? 'Excel' : 'اكسل' ?></a>
+              <h3><i class="fa-solid fa-triangle-exclamation"></i> <?= $en ? 'Missing screens' : 'الاسكرينات الناقصة' ?></h3>
+              <a class="btn btn-gold btn-sm" id="btnExportMissing" href="api/screens.php?action=export_missing">
+                <i class="fa-solid fa-file-excel"></i> <?= $en ? 'Excel' : 'اكسل' ?>
+              </a>
             </div>
             <div class="scr-missing-table" id="scrMissingList"></div>
-          </div>
-          <?php endif; ?>
-
-          <?php if (!$isAdmin): ?>
-          <div class="scr-staff-note">
-            <i class="fa-solid fa-circle-info"></i>
-            <span><?= $en ? 'Type any device name above and the shelf comes up. Editing is admin only.' : 'اكتب اسم أي جهاز فوق وهقولك رفه على طول. التعديل للمدير فقط.' ?></span>
           </div>
           <?php endif; ?>
 
