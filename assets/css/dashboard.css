@@ -3973,13 +3973,12 @@ html[dir="rtl"] .sidebar-edge-btn {
   transition: box-shadow .15s, transform .15s;
 }
 .scr-dev-card:hover { box-shadow: 0 6px 18px rgba(13,146,151,.12); transform: translateY(-2px); }
-.scr-dev-img {
-  width: 100%; height: 118px; object-fit: contain; border-radius: 10px; background: #f8fafc;
+.scr-dev-shot {
+  width: 100%; height: 118px; border-radius: 10px; background: #f8fafc;
+  display: flex; align-items: center; justify-content: center; overflow: hidden;
 }
-.scr-dev-img.is-missing {
-  display: flex; align-items: center; justify-content: center;
-  color: #cbd5e1; font-size: 2rem; background: #f8fafc;
-}
+.scr-dev-shot.is-missing { color: #cbd5e1; font-size: 2rem; }
+.scr-dev-img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .scr-dev-card figcaption { width: 100%; text-align: center; display: flex; flex-direction: column; gap: 4px; }
 .scr-dev-card strong { font-size: 0.8rem; font-weight: 900; line-height: 1.25; }
 .scr-dev-shelf, .scr-dev-noshelf { font-size: 0.68rem; font-weight: 800; }

@@ -2640,15 +2640,16 @@
   /** كارت جهاز: صورة + اسم + رقمه أو «لسه ملهاش مجموعة» */
   function deviceCard(d) {
     const glass = (d.glasses || [])[0];
-    const img = d.image
-      ? `<img class="scr-dev-img" src="${esc(d.image)}" alt="${esc(d.model_name)}" loading="lazy"
-             onerror="this.classList.add('is-missing');this.removeAttribute('src')">`
-      : `<span class="scr-dev-img is-missing"><i class="fa-solid fa-mobile-screen"></i></span>`;
+    // لو الصورة مش عايزة تفتح (نت واقع أو الصورة لسه ماتنزّلتش) بنحطّ أيقونة موبايل مكانها
+    const shot = d.image
+      ? `<span class="scr-dev-shot"><img class="scr-dev-img" src="${esc(d.image)}" alt="${esc(d.model_name)}" loading="lazy"
+             onerror="this.parentNode.classList.add('is-missing');this.parentNode.textContent='\\u{1F4F1}'"></span>`
+      : `<span class="scr-dev-shot is-missing"><i class="fa-solid fa-mobile-screen"></i></span>`;
     const badge = glass
       ? `<span class="scr-dev-shelf"><i class="fa-solid fa-location-dot"></i> ${esc(glass.shelf || tr("بدون رف", "no shelf"))} · #${glass.glass_no}</span>`
       : `<span class="scr-dev-noshelf">${tr("لسه ملهاش مجموعة", "no group yet")}</span>`;
-    return `<figure class="scr-dev-card" data-dev="${d.id}">
-        ${img}
+    return `<figure class="scr-dev-card" data-dev="${d.id}" title="${esc((d.brand ? d.brand + ' ' : '') + d.model_name)}">
+        ${shot}
         <figcaption>
           <strong>${esc(d.model_name)}</strong>
           ${badge}
