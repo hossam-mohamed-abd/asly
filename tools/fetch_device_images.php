@@ -10,8 +10,8 @@
  *   http://localhost/asly/tools/fetch_device_images.php?start=0
  * وكل مرة بياخد دفعة (٤٠٠ صورة) ويقولك تعمل إيه بعدها.
  *
- * بيروح لـ uploads/devices/<slug>.jpg ويحدّث device_models.image_url
- * للمسار المحلي، فالصور تبقى جزء من المشروع ومش محتاجة نت.
+ * بيروح لـ uploads/devices/<slug>.jpg. الصور بتتقدم بعد كده من image.php،
+ * فمش لازم تلمس device_models — الصورة المحلية بتتقرأ على طول لو موجودة.
  */
 declare(strict_types=1);
 
@@ -32,6 +32,7 @@ if ($isCli) {
 
 require_once __DIR__ . '/../config/config.php';
 require_once __DIR__ . '/../config/database.php';
+require_once __DIR__ . '/../includes/device_images.php';
 
 if (!$isCli) {
     if (empty($_SESSION['user_id']) || (($_SESSION['role'] ?? '') !== 'admin')) {
@@ -63,7 +64,7 @@ if (!$force) {
     // اللي صورته لسه لينك خارجي بس
     $where[] = "(image_url IS NULL OR image_url = '' OR image_url LIKE 'http%')";
 }
-$sql = 'SELECT id, brand, model_name, image_slug, image_url FROM device_models WHERE ' . implode(' AND ', $where)
+$sql = 'SELECT id, brand, model_name, image_slug, image_url, image_alt FROM device_models WHERE ' . implode(' AND ', $where)
      . ' ORDER BY id ASC LIMIT ' . $limit . ' OFFSET ' . $start;
 $stmt = $pdo->prepare($sql);
 $stmt->execute($params);
@@ -77,7 +78,6 @@ if (!$rows) {
     exit;
 }
 
-$upd = $pdo->prepare('UPDATE device_models SET image_url = ? WHERE id = ?');
 $ok = 0; $skip = 0; $fail = 0;
 $failSamples = [];
 
@@ -93,27 +93,20 @@ $ctx = stream_context_create([
 foreach ($rows as $r) {
     $slug = (string)$r['image_slug'];
     $file = $dir . '/' . $slug . '.jpg';
-    $rel  = 'uploads/devices/' . $slug . '.jpg';
 
     if (is_file($file) && filesize($file) > 1024) {
-        $upd->execute([$rel, (int)$r['id']]);
         $skip++;
         continue;
     }
-    $src = 'https://fdn2.gsmarena.com/vv/bigpic/' . $slug . '.jpg';
-    $bytes = @file_get_contents($src, false, $ctx);
-    if ($bytes === false || strlen($bytes) < 1024) {
+    $alt = (string)($r['image_alt'] ?? '');
+    $got = deviceImageFetch($slug, $alt);
+    if ($got['path'] === null) {
         $fail++;
         if (count($failSamples) < 6) {
             $failSamples[] = $r['brand'] . ' ' . $r['model_name'] . ' → ' . $slug;
         }
         continue;
     }
-    if (@file_put_contents($file, $bytes) === false) {
-        $fail++;
-        continue;
-    }
-    $upd->execute([$rel, (int)$r['id']]);
     $ok++;
     if ($ok % 50 === 0) {
         echo "  … {$ok} صورة\n";

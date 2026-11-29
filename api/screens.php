@@ -960,16 +960,6 @@ function decorateScreens(PDO $pdo, array $rows): array
     return $rows;
 }
 
-/** صورة الجهاز جاهزة للعرض: اللينك الخارجي زي ما هو، والملف المحلي بياخد مسار التطبيق */
-function deviceImageAlt($slug): string
-{
-    $slug = trim((string)$slug);
-    if ($slug === '') {
-        return '';
-    }
-    return 'https://fdn2.gsmarena.com/vv/bigpic/' . $slug . '.jpg';
-}
-
 function deviceImageUrl($url): string
 {
     $url = trim((string)$url);
@@ -980,6 +970,34 @@ function deviceImageUrl($url): string
         return $url;
     }
     return appUrl($url);
+}
+
+/** رابط صورة الجهاز اللي المتصفح يشوفه: الصورة بتتقدم من عندنا (image.php) عشان hotlink GSMArena */
+function deviceImageSrc(array $row): string
+{
+    $local = trim((string)($row['image_url'] ?? ''));
+    // صورة نزّلها المستخدم جوه المشروع → تتعرض زي ما هي
+    if ($local !== '' && !preg_match('#^https?://#i', $local)) {
+        return appUrl($local);
+    }
+    $slug = trim((string)($row['image_slug'] ?? ''));
+    if ($slug === '') {
+        return deviceImageUrl($local);
+    }
+    $q = ['slug' => $slug];
+    $alt = trim((string)($row['image_alt'] ?? ''));
+    if ($alt !== '') {
+        $q['alt'] = $alt;
+    }
+    $brand = trim((string)($row['brand'] ?? ''));
+    $model = trim((string)($row['model_name'] ?? ''));
+    if ($brand !== '') {
+        $q['b'] = $brand;
+    }
+    if ($model !== '') {
+        $q['m'] = $model;
+    }
+    return appUrl('image.php') . '?' . http_build_query($q);
 }
 
 function labelForModel(array $model): string
@@ -1904,8 +1922,8 @@ if ($method === 'GET') {
                 'brand' => (string)$r['brand'],
                 'model_name' => (string)$r['model_name'],
                 'label' => labelForModel($r),
-                'image' => deviceImageUrl($r['image_url'] ?? ''),
-                'image_fallback' => deviceImageAlt($r['image_alt'] ?? ''),
+                'image' => deviceImageSrc($r),
+                'image_fallback' => deviceImageUrl($r['image_url'] ?? ''),
                 'slug' => (string)($r['image_slug'] ?? ''),
                 'screen_inch' => $r['screen_inch'] !== null ? (float)$r['screen_inch'] : null,
             ];
@@ -1968,8 +1986,8 @@ if ($method === 'GET') {
                     'label' => $dev,
                     'device_kind' => (string)($r['device_kind'] ?? 'phone'),
                     'screen_inch' => $r['screen_inch'] !== null ? (float)$r['screen_inch'] : null,
-                    'image' => deviceImageUrl($r['image_url'] ?? ''),
-                    'image_fallback' => deviceImageAlt($r['image_alt'] ?? ''),
+                    'image' => deviceImageSrc($r),
+                    'image_fallback' => deviceImageUrl($r['image_url'] ?? ''),
                     'slug' => (string)($r['image_slug'] ?? ''),
                     'glass_numbers' => array_map(fn($g) => $g['glass_no'], $map[(int)$r['id']] ?? []),
                     'glasses' => $map[(int)$r['id']] ?? [],
