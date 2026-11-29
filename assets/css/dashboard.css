@@ -3493,3 +3493,158 @@ html[dir="rtl"] .sidebar-edge-btn {
 .scr-glass-pick .form-control { flex: 1; }
 .scr-glass-quick { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .scr-glass-quick .scr-chip b { color: var(--db-teal-800, #0d9297); margin-inline-end: 3px; }
+
+/* ============================================================
+   شاشة الاسكرينات — بحث الرف + الأقسام الخمسة (الموظف: رف فقط)
+   ============================================================ */
+.scr-locator .scr-locate-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+.scr-locate {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid rgba(13, 148, 153, 0.22);
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--db-text, #1e293b);
+}
+.scr-locate > i { color: var(--db-teal-800, #0d9297); }
+.scr-locate-name { font-weight: 900; }
+.scr-locate-glass {
+  font-size: 0.74rem;
+  font-weight: 900;
+  color: var(--db-muted, #64748b);
+  background: #f1f5f9;
+  border-radius: 999px;
+  padding: 1px 8px;
+  direction: ltr;
+}
+.scr-locate-sep { color: var(--db-muted, #64748b); }
+.scr-locate-shelf {
+  font-weight: 900;
+  color: #b45309;
+  background: var(--db-gold-50, #fffbf0);
+  border: 1px solid rgba(228, 180, 83, 0.55);
+  border-radius: 999px;
+  padding: 2px 12px;
+  font-size: 0.95rem;
+}
+.scr-locate-shelf.is-empty {
+  color: #b91c1c;
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+.scr-locate.is-none {
+  color: var(--db-muted, #64748b);
+  font-weight: 700;
+  background: #f8fafc;
+  border-style: dashed;
+}
+.scr-card-shelf {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: #b45309;
+  direction: ltr;
+  text-align: center;
+}
+
+.scr-sections {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 14px 0 18px;
+}
+.scr-sec-tab {
+  border: 1px solid rgba(13, 148, 153, 0.28);
+  background: #ffffff;
+  color: var(--db-text, #1e293b);
+  border-radius: 999px;
+  padding: 9px 16px;
+  font-weight: 800;
+  font-size: 0.86rem;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.scr-sec-tab i { color: var(--db-teal-800, #0d9297); }
+.scr-sec-tab.is-active,
+.scr-sec-tab:hover {
+  background: var(--db-teal-800, #0d9297);
+  border-color: var(--db-teal-800, #0d9297);
+  color: #ffffff;
+}
+.scr-sec-tab.is-active i,
+.scr-sec-tab:hover i { color: #ffffff; }
+
+.scr-section {
+  background: #ffffff;
+  border: 1px solid #e6edf3;
+  border-radius: 16px;
+  padding: 18px;
+  margin-bottom: 18px;
+}
+.scr-section > h3 {
+  margin: 0 0 6px;
+  font-size: 1.02rem;
+  font-weight: 900;
+  color: var(--db-teal-800, #0d9297);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.scr-model-shelf {
+  margin-inline-start: auto;
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: #b45309;
+}
+.scr-glass-shelf {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: #b45309;
+}
+.scr-glass-shelf.is-empty { color: #b91c1c; }
+.scr-glass-types { font-size: 0.74rem; color: var(--db-muted, #64748b); }
+
+.scr-missing-table { overflow-x: auto; margin-top: 12px; }
+.scr-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+.scr-table th {
+  background: #f1f5f9;
+  color: var(--db-teal-800, #0d9297);
+  font-weight: 900;
+  text-align: start;
+  padding: 9px 10px;
+  white-space: nowrap;
+}
+.scr-table td {
+  padding: 9px 10px;
+  border-bottom: 1px solid #eef2f6;
+  vertical-align: top;
+}
+.scr-table-no {
+  font-size: 0.72rem;
+  font-weight: 900;
+  color: var(--db-muted, #64748b);
+  margin-inline-start: 6px;
+  direction: ltr;
+}
+.scr-table-compat {
+  max-width: 520px;
+  color: #475569;
+  font-size: 0.78rem;
+  line-height: 1.6;
+}
+.scr-table-qty { font-weight: 900; text-align: center; }

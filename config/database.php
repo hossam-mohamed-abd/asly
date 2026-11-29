@@ -31,6 +31,7 @@ class Database
             } else {
                 self::ensureProductColumnsSqlite(self::$pdo);
                 self::ensureScreensSqlite(self::$pdo);
+                self::ensureGlassColumns(self::$pdo);
                 self::migrateScreensColumns(self::$pdo);
                 self::rebuildLegacyProtectors(self::$pdo);
             }
@@ -60,6 +61,7 @@ class Database
             } else {
                 self::ensureProductColumnsMysql(self::$pdo);
                 self::ensureScreensMysql(self::$pdo);
+                self::ensureGlassColumns(self::$pdo);
                 self::migrateScreensColumns(self::$pdo);
                 self::rebuildLegacyProtectors(self::$pdo);
             }
@@ -112,6 +114,8 @@ class Database
               `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
               `glass_no` INT UNSIGNED NOT NULL,
               `label` VARCHAR(120) DEFAULT NULL,
+              `shelf_code` VARCHAR(40) DEFAULT NULL,
+              `drawer_label` VARCHAR(80) DEFAULT NULL,
               `width_mm` DECIMAL(6,2) DEFAULT NULL,
               `height_mm` DECIMAL(6,2) DEFAULT NULL,
               `diag_inch` DECIMAL(4,2) DEFAULT NULL,
@@ -266,6 +270,8 @@ class Database
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 glass_no INTEGER NOT NULL UNIQUE,
                 label TEXT DEFAULT NULL,
+                shelf_code TEXT DEFAULT NULL,
+                drawer_label TEXT DEFAULT NULL,
                 width_mm REAL DEFAULT NULL,
                 height_mm REAL DEFAULT NULL,
                 diag_inch REAL DEFAULT NULL,
@@ -413,6 +419,45 @@ class Database
     }
 
     /** older installs carry NOT NULL legacy columns (name/quality) that block the new inserts */
+    /** يضيف أعمدة الرف/الدرج لجدول الأرقام على النسخ القديمة */
+    private static function ensureGlassColumns(PDO $pdo): void
+    {
+        $isSqlite = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite';
+        try {
+            if ($isSqlite) {
+                $cols = [];
+                foreach ($pdo->query('PRAGMA table_info(screen_glasses)')->fetchAll() as $c) {
+                    $cols[$c['name']] = true;
+                }
+                if (!$cols) {
+                    return;
+                }
+                if (!isset($cols['shelf_code'])) {
+                    $pdo->exec("ALTER TABLE screen_glasses ADD COLUMN shelf_code TEXT DEFAULT NULL");
+                }
+                if (!isset($cols['drawer_label'])) {
+                    $pdo->exec("ALTER TABLE screen_glasses ADD COLUMN drawer_label TEXT DEFAULT NULL");
+                }
+            } else {
+                $cols = [];
+                foreach ($pdo->query('SHOW COLUMNS FROM `screen_glasses`')->fetchAll() as $c) {
+                    $cols[$c['Field']] = true;
+                }
+                if (!$cols) {
+                    return;
+                }
+                if (!isset($cols['shelf_code'])) {
+                    $pdo->exec("ALTER TABLE `screen_glasses` ADD COLUMN `shelf_code` VARCHAR(40) DEFAULT NULL AFTER `label`");
+                }
+                if (!isset($cols['drawer_label'])) {
+                    $pdo->exec("ALTER TABLE `screen_glasses` ADD COLUMN `drawer_label` VARCHAR(80) DEFAULT NULL AFTER `shelf_code`");
+                }
+            }
+        } catch (Throwable $e) {
+            // الجدول لسه مش موجود: هيتعمل بالأعمدة الجديدة من DDL
+        }
+    }
+
     private static function rebuildLegacyProtectors(PDO $pdo): void
     {
         try {
@@ -540,58 +585,6 @@ class Database
     }
 
     /** retires the old 8-type / size-tier catalog: only HD, Banda and Privacy stay on sale */
-    private static function retireLegacyCatalog(PDO $pdo): void
-    {
-        try {
-            $keep = ['hd', 'banda', 'privacy'];
-            $pdo->exec("UPDATE screen_types SET is_active = 0 WHERE slug NOT IN ('hd', 'banda', 'privacy')");
-            // one price per type: keep the smallest tier as the single row and drop the rest
-            $seen = [];
-            $prices = $pdo->query('SELECT type_slug, size_tier, sell_price, cost_price, min_sell_price FROM screen_type_prices ORDER BY type_slug ASC, size_tier ASC')->fetchAll();
-            $ins = $pdo->prepare('INSERT INTO screen_type_prices (type_slug, size_tier, sell_price, cost_price, min_sell_price) VALUES (?, 0, ?, ?, ?)');
-            $del = $pdo->prepare('DELETE FROM screen_type_prices WHERE type_slug = ?');
-            foreach ($prices as $row) {
-                $slug = (string)$row['type_slug'];
-                if (isset($seen[$slug])) {
-                    continue;
-                }
-                $seen[$slug] = true;
-                $del->execute([$slug]);
-                $ins->execute([$slug, (float)$row['sell_price'], (float)$row['cost_price'], (float)$row['min_sell_price']]);
-            }
-            $pdo->exec("DELETE FROM screen_type_prices WHERE type_slug NOT IN ('hd', 'banda', 'privacy')");
-            // old size rows whose type is gone, or that carry a barcode from the retired catalogs
-            $find = $pdo->prepare('
-                SELECT id FROM screen_protectors
-                WHERE is_active = 1 AND barcode NOT LIKE \'ZS-%\' AND type_slug = ?
-                  AND width_mm BETWEEN ? AND ? AND height_mm BETWEEN ? AND ?
-                ORDER BY ABS(width_mm - ?) + ABS(height_mm - ?) ASC LIMIT 1
-            ');
-            $add = $pdo->prepare('UPDATE screen_protectors SET quantity = quantity + ?, updated_at = ? WHERE id = ?');
-            $off = $pdo->prepare('UPDATE screen_protectors SET is_active = 0, updated_at = ? WHERE id = ?');
-            $now = date('Y-m-d H:i:s');
-            $pdo->exec("UPDATE screen_protectors SET is_active = 0 WHERE is_active = 1 AND type_slug NOT IN ('hd', 'banda', 'privacy') AND barcode NOT LIKE 'ZS-%'");
-            $old = $pdo->query("SELECT id, type_slug, width_mm, height_mm, quantity FROM screen_protectors WHERE is_active = 1 AND barcode NOT LIKE 'ZS-%'")->fetchAll();
-            foreach ($old as $row) {
-                $type = (string)$row['type_slug'];
-                $qty = (int)$row['quantity'];
-                $w = (float)$row['width_mm'];
-                $h = (float)$row['height_mm'];
-                if ($qty > 0 && in_array($type, $keep, true) && $w > 0 && $h > 0) {
-                    $find->execute([$type, $w - 1.2, $w + 1.2, $h - 1.8, $h + 1.8, $w, $h]);
-                    $target = (int)$find->fetchColumn();
-                    if ($target > 0) {
-                        $add->execute([$qty, $now, $target]);
-                    }
-                }
-                $off->execute([$now, (int)$row['id']]);
-            }
-        } catch (Throwable $e) {
-            // nothing to retire
-        }
-    }
-
-    /** the shipped catalog comes from the ZEUS supplier sheets: label its links so the UI can tell them apart */
     private static function markZeusLinks(PDO $pdo): void
     {
         try {
@@ -645,7 +638,6 @@ class Database
             return;
         }
         // أول مرة في المتجر ده: نستورد الكتالوج اللي جاي مع النسخة
-        self::retireLegacyCatalog($pdo);
         self::replayCatalogStatements($pdo, $sqlFile);
         self::markZeusLinks($pdo);
         self::markCatalogSeeded($pdo);
@@ -665,6 +657,8 @@ class Database
     private static function replayCatalogStatements(PDO $pdo, string $sqlFile): void
     {
         $raw = (string)file_get_contents($sqlFile);
+        // التعليقات سطر بسطر: سطر SQL جوه تعليق مش جملة
+        $raw = preg_replace('/^\s*(?:--|#).*$/m', '', $raw) ?? $raw;
         // نفس القاعدة: الجدول اللي فيه بيانات مبيتمسش
         $empty = [];
         foreach (['screen_types', 'screen_type_prices', 'device_models', 'screen_protectors', 'screen_compatibility', 'products', 'screen_glasses', 'screen_glass_links', 'device_glass_map'] as $t) {

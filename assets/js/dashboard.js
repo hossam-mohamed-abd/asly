@@ -1926,17 +1926,19 @@
     const extra = compat.extra;
     const id = screen.id;
     const multi = types.length > 1;
+    // كل نوع: مكانه في الرف + الكمية. مفيش سعر خالص على الكارت
     const rows = types.map(t => {
       const out = Number(t.quantity) <= 0;
-      const place = String(t.place_label || t.shelf_label || "").trim();
+      const place = String(t.shelf_label || t.place_label || "").trim();
+      const placeText = place && place !== "غير محدد" && place !== "Not placed"
+        ? esc(place) : tr("الرف لسه مش متحدد", "No shelf yet");
       return `
-        <button type="button" class="scr-price-row${out ? " is-out" : ""}${t.is_low ? " is-low" : ""}"
-                data-scr-sell="${id}" data-type="${esc(t.type_slug)}"
-                title="${esc(t.type_label)} — ${out ? tr("نفدت", "Out") : Number(t.quantity) + " " + tr("قطعة", "pcs")}">
+        <div class="scr-price-row${out ? " is-out" : ""}${t.is_low ? " is-low" : ""}"
+             title="${esc(t.type_label)} — ${out ? tr("نفدت", "Out") : Number(t.quantity) + " " + tr("قطعة", "pcs")}">
           <span class="scr-price-type">${esc(t.type_label)}</span>
-          <span class="scr-price-cash">${fmtMoney(t.sell_price)}</span>
+          <span class="scr-card-shelf"><i class="fa-solid fa-location-dot"></i> ${placeText}</span>
           <span class="scr-price-qty">${out ? `<i class="fa-solid fa-ban"></i>` : Number(t.quantity)}</span>
-        </button>`;
+        </div>`;
     }).join("");
     return `
       <article class="scr-card${low ? " is-missing" : ""}" data-screen-id="${id}" data-group="${esc(screen.group_key || "")}">
@@ -1945,10 +1947,15 @@
           <span class="scr-card-type${multi ? " is-multi" : ""}">${multi ? `${types.length} ${tr("أنواع", "types")}` : esc(types[0].type_label)}</span>
           ${low ? `<span class="scr-card-flag">${tr("ناقص", "Missing")}</span>` : `<span class="scr-card-qty">${Number(screen.quantity || 0)} ${tr("قطعة", "pcs")}</span>`}
         </div>
-        <button type="button" class="scr-card-hit" data-scr-sell="${id}" data-type="${esc(types[0].type_slug)}" title="${esc(title)}">
-          <span class="scr-card-name">${esc(title)}</span>
-          <span class="scr-card-place"><i class="fa-solid fa-location-dot"></i> ${esc(screenShelfText(types[0]))} · ${esc(screen.size_label || scrSizeText(screen))}</span>
-        </button>
+        ${IS_ADMIN
+          ? `<button type="button" class="scr-card-hit" data-scr-sell="${id}" data-type="${esc(types[0].type_slug)}" title="${esc(title)}">
+               <span class="scr-card-name">${esc(title)}</span>
+               <span class="scr-card-place"><i class="fa-solid fa-location-dot"></i> ${esc(screenShelfText(types[0]))} · ${esc(screen.size_label || scrSizeText(screen))}</span>
+             </button>`
+          : `<div class="scr-card-hit" title="${esc(title)}">
+               <span class="scr-card-name">${esc(title)}</span>
+               <span class="scr-card-place"><i class="fa-solid fa-location-dot"></i> ${esc(screenShelfText(types[0]))} · ${esc(screen.size_label || scrSizeText(screen))}</span>
+             </div>`}
         <div class="scr-price-list">${rows}</div>
         <div class="scr-card-compat">
           <span class="scr-compat-line"><i class="fa-solid fa-link"></i> ${compat.list.length ? compat.list.map(n => esc(n)).join(" · ") + (extra > 0 ? ` <em>+${extra}</em>` : "") : esc(tr("مفيش أجهزة مربوطة", "No devices linked"))}</span>
@@ -2346,7 +2353,10 @@
       return;
     }
     const diag = Math.sqrt(w * w + h * h) / 25.4;
-    const vals = SCR.types.map(t => `${t.label}: ${Number(t.sell_price) > 0 ? fmtMoney(t.sell_price) : "—"}`).join(" • ");
+    // الأدمن بس هو اللي بيشوف أسعار الأنواع هنا
+    const vals = IS_ADMIN
+      ? SCR.types.map(t => `${t.label}: ${Number(t.sell_price) > 0 ? fmtMoney(t.sell_price) : "—"}`).join(" • ")
+      : tr("الموظف بيشوف الرف بس", "employee sees the shelf only");
     hint.textContent = `${tr("المقاس", "Size")} ${diag.toFixed(2)}" — ${vals}`;
   }
 
@@ -2510,6 +2520,338 @@
     } catch (_) {}
   }
 
+
+  /* ==================== شاشة الاسكرينات: البحث بالرف + الأقسام الخمسة ==================== */
+  const SCS = {
+    sec: "locate",
+    lastLocate: [],
+    groupPicked: [],
+    shelfTarget: null
+  };
+
+  /** الموظف بيكتب اسم الجهاز → إحنا بنقولّه الرف بس. مفيش أي سعر */
+  async function paintLocateAnswer(q) {
+    const box = document.getElementById("scrLocateAnswer");
+    if (!box) return;
+    if (!q || q.trim().length < 2) {
+      box.innerHTML = "";
+      SCS.lastLocate = [];
+      return;
+    }
+    try {
+      const res = await apiFetch(`api/screens.php?action=locate&q=${encodeURIComponent(q)}`);
+      const rows = res.results || [];
+      SCS.lastLocate = rows;
+      if (!rows.length) {
+        box.innerHTML = `<div class="scr-locate is-none"><i class="fa-solid fa-circle-question"></i> ${tr("مفيش جهاز بالاسم ده — جرّب اسم تاني أو شوف القائمة", "No device by that name")}</div>`;
+        return;
+      }
+      box.innerHTML = rows.slice(0, 6).map(r => {
+        const place = r.shelf
+          ? `<b class="scr-locate-shelf">${esc(r.shelf)}</b>`
+          : `<b class="scr-locate-shelf is-empty">${tr("الرف لسه مش متحدد", "No shelf set yet")}</b>`;
+        const glass = r.glass_no ? `<span class="scr-locate-glass">#${Number(r.glass_no)}</span>` : "";
+        return `<div class="scr-locate"><i class="fa-solid fa-location-dot"></i>
+          <span class="scr-locate-name">${esc(r.label)}</span>${glass}
+          <span class="scr-locate-sep">→</span>${place}</div>`;
+      }).join("");
+    } catch (_) {}
+  }
+
+  function switchScrSection(sec) {
+    SCS.sec = sec;
+    document.querySelectorAll("[data-scr-sec]").forEach(b =>
+      b.classList.toggle("is-active", b.getAttribute("data-scr-sec") === sec));
+    ["AddDevice", "AddType", "Groups", "Shelves", "Missing"].forEach(n => {
+      const el = document.getElementById("scrSec" + n);
+      if (el) el.style.display = (("scrSec" + n) === "scrSec" + sec.charAt(0).toUpperCase() + sec.slice(1)) ? "" : "none";
+    });
+    const map = { addDevice: "scrSecAddDevice", addType: "scrSecAddType", groups: "scrSecGroups", shelves: "scrSecShelves", missing: "scrSecMissing" };
+    Object.keys(map).forEach(k => {
+      const el = document.getElementById(map[k]);
+      if (el) el.style.display = k === sec ? "" : "none";
+    });
+    if (sec === "shelves") loadShelfBoard();
+    if (sec === "missing") loadMissingList(false);
+    if (sec === "addDevice") paintBrandOptions();
+    if (sec === "addType") paintTypeList();
+  }
+
+  function paintBrandOptions() {
+    const dl = document.getElementById("scrBrandList");
+    if (!dl) return;
+    dl.innerHTML = (SCR.brands || []).map(b => `<option value="${esc(typeof b === "string" ? b : b.brand)}"></option>`).join("");
+  }
+
+  /* ---------- ١ إضافة جهاز ---------- */
+  async function searchDevicesForGroup(q, boxId, onPick) {
+    const box = document.getElementById(boxId);
+    if (!box) return;
+    if (!q || q.trim().length < 2) { box.innerHTML = ""; return; }
+    try {
+      const res = await apiFetch(`api/screens.php?action=models&q=${encodeURIComponent(q)}&limit=12`);
+      const list = res.models || [];
+      box.innerHTML = list.map(m => `
+        <button type="button" class="scr-model-option" data-pick="${m.id}">
+          <i class="fa-solid fa-plus"></i> ${esc(m.label)}
+          ${(m.glass_numbers || []).length ? `<em>#${(m.glass_numbers || []).join(" · #")}</em>` : ""}
+        </button>`).join("") || `<span class="scr-model-none">${tr("مفيش نتيجة", "No match")}</span>`;
+      box.querySelectorAll("[data-pick]").forEach(btn => btn.addEventListener("click", () => {
+        const m = list.find(x => String(x.id) === btn.getAttribute("data-pick"));
+        if (m) onPick(m);
+        box.innerHTML = "";
+      }));
+    } catch (_) {}
+  }
+
+  function paintPickedChips(boxId, list, onChange) {
+    const wrap = document.getElementById(boxId);
+    if (!wrap) return;
+    wrap.innerHTML = list.map((d, i) => `
+      <span class="scr-pick-item"><span>${esc(d.label)}</span>
+        <button type="button" data-drop="${i}"><i class="fa-solid fa-xmark"></i></button></span>`).join("");
+    wrap.querySelectorAll("[data-drop]").forEach(b => b.addEventListener("click", () => {
+      list.splice(Number(b.getAttribute("data-drop")), 1);
+      paintPickedChips(boxId, list, onChange);
+      onChange && onChange();
+    }));
+  }
+
+  const DEV_LINKS = [];   // الأجهزة اللي هتاخد نفس اسكرينة الجهاز الجديد
+
+  async function submitAddDevice(e) {
+    e.preventDefault();
+    const brand = document.getElementById("scrDevBrand").value.trim();
+    const model = document.getElementById("scrDevModel").value.trim();
+    if (!brand || !model) return;
+    const fd = new FormData();
+    fd.set("action", "save_model");
+    fd.set("brand", brand);
+    fd.set("model_name", model);
+    fd.set("device_kind", document.getElementById("scrDevKind")?.value || "phone");
+    // «نفس اسكرينة» = نفس رقم الزجاجة
+    const same = DEV_LINKS[0] || null;
+    if (same) fd.set("link_to", String(same.id));
+    try {
+      const res = await apiFetch("api/screens.php", { method: "POST", body: fd });
+      const newId = Number(res.id || 0);
+      // الشريك لسه ملوش رقم زجاجة؟ بنعمل رقم ونحط الاتنين عليه — من غير أي قياس
+      if (same && newId && !(same.glass_numbers || []).length) {
+        const g = new FormData();
+        g.set("action", "assign_glass");
+        g.set("glass_no", "0");
+        g.append("device_ids[]", String(same.id));
+        g.append("device_ids[]", String(newId));
+        await apiFetch("api/screens.php", { method: "POST", body: g });
+      }
+      showToast(res.message || tr("تمت إضافة الجهاز", "Device added"));
+      document.getElementById("scrDevModel").value = "";
+      DEV_LINKS.length = 0;
+      paintPickedChips("scrDevLinkChips", DEV_LINKS);
+      await loadScreensMeta();
+      paintDeviceCount();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  async function paintDeviceCount() {
+    const el = document.getElementById("scrDevCount");
+    if (!el) return;
+    try {
+      const res = await apiFetch("api/screens.php?action=list&per_page=1");
+      const st = res.stats || {};
+      el.textContent = tr(`الكتالوج فيه ${st.devices || 0} جهاز من ${(SCR.brands || []).length} ماركة — مش لازم تكتب جهاز موجود، اكتب اللي بتستخدمه.`,
+        `${st.devices || 0} devices in the catalog across ${(SCR.brands || []).length} brands.`);
+    } catch (_) {}
+  }
+
+  /* ---------- ٣ نفس الاسكرينة ---------- */
+  function paintGroupChips() {
+    paintPickedChips("scrGroupChips", SCS.groupPicked, () => {
+      const hint = document.getElementById("scrGroupHint");
+      if (hint) hint.textContent = SCS.groupPicked.length
+        ? tr(`${SCS.groupPicked.length} جهاز مختار`, `${SCS.groupPicked.length} device(s) picked`)
+        : "";
+    });
+  }
+
+  async function mergeGroup() {
+    if (SCS.groupPicked.length < 1) {
+      showToast(tr("اختار جهاز واحد على الأقل", "Pick at least one device"), true);
+      return;
+    }
+    const fd = new FormData();
+    fd.set("action", "assign_glass");
+    fd.set("glass_no", String(SCS.groupPicked[0].glass_no || 0));
+    SCS.groupPicked.forEach(d => fd.append("device_ids[]", String(d.id)));
+    try {
+      const res = await apiFetch("api/screens.php", { method: "POST", body: fd });
+      showToast(res.message || tr("تم الربط", "Linked"));
+      SCS.groupPicked.length = 0;
+      paintGroupChips();
+      loadGlasses();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  /* ---------- ٤ الرفوف ---------- */
+  async function loadShelfBoard() {
+    const box = document.getElementById("scrShelfBoard");
+    if (!box) return;
+    try {
+      const [rep, shelves] = await Promise.all([
+        apiFetch("api/screens.php?action=missing_report&all=1"),
+        apiFetch("api/screens.php?action=shelves")
+      ]);
+      const dl = document.getElementById("scrShelfList");
+      if (dl) dl.innerHTML = (shelves.shelves || []).map(s => `<option value="${esc(s.shelf_code)}"></option>`).join("");
+      const rows = (rep.rows || []).slice(0, 60);
+      box.innerHTML = rows.map(r => `
+        <div class="scr-glass-row" data-shelf-for="${r.glass_no}">
+          <span class="scr-glass-no">#${r.glass_no}</span>
+          <span class="scr-glass-name">${esc(r.main_device || "")}</span>
+          <span class="scr-glass-shelf ${r.shelf ? "" : "is-empty"}">${esc(r.shelf || tr("بدون رف", "no shelf"))}</span>
+          <span class="scr-glass-types">${esc(r.types || "")}</span>
+        </div>`).join("");
+      box.querySelectorAll("[data-shelf-for]").forEach(row => row.addEventListener("click", () => {
+        const no = Number(row.getAttribute("data-shelf-for"));
+        SCS.shelfTarget = { glass_no: no, label: `#${no}` };
+        const t = document.getElementById("scrShelfTarget");
+        if (t) t.textContent = tr(`هتعدّل رف الزجاجة رقم ${no} وكل أجهزتها`, `Editing shelf of glass #${no}`);
+        const code = document.getElementById("scrShelfCode");
+        if (code) code.value = "";
+        row.classList.add("is-active");
+      }));
+    } catch (_) {}
+  }
+
+  async function saveShelfAssign() {
+    if (!SCS.shelfTarget) {
+      showToast(tr("اختار زجاجة أو جهاز الأول", "Pick a glass or a device first"), true);
+      return;
+    }
+    const fd = new FormData();
+    fd.set("action", "set_shelf");
+    fd.set("glass_no", String(SCS.shelfTarget.glass_no || 0));
+    if (!SCS.shelfTarget.glass_no && SCS.shelfTarget.device_ids) {
+      SCS.shelfTarget.device_ids.forEach(id => fd.append("device_ids[]", String(id)));
+    }
+    fd.set("shelf_code", document.getElementById("scrShelfCode").value.trim());
+    fd.set("drawer_label", document.getElementById("scrShelfDrawer").value.trim());
+    try {
+      const res = await apiFetch("api/screens.php", { method: "POST", body: fd });
+      showToast(res.message || tr("تم حفظ الرف", "Shelf saved"));
+      await loadScreensMeta();
+      loadShelfBoard();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  /* ---------- ٥ الناقص + التصدير ---------- */
+  async function loadMissingList(all) {
+    const box = document.getElementById("scrMissingList");
+    if (!box) return;
+    try {
+      const res = await apiFetch(`api/screens.php?action=missing_report${all ? "&all=1" : ""}`);
+      const rows = res.rows || [];
+      const count = document.getElementById("scrMissingCount");
+      if (count) count.textContent = tr(`${rows.length} اسكرينة — إجمالي ${res.pieces || 0} قطعة`,
+        `${rows.length} screens — ${res.pieces || 0} pieces`);
+      box.innerHTML = `<table class="scr-table">
+        <thead><tr><th>${tr("اسم الجهاز", "Device")}</th><th>${tr("التوافقات", "Compatible")}</th><th>${tr("الكمية", "Qty")}</th><th>${tr("الرف", "Shelf")}</th></tr></thead>
+        <tbody>${rows.map(r => `<tr>
+          <td>${esc(r.main_device || "")}<span class="scr-table-no">#${r.glass_no}</span></td>
+          <td class="scr-table-compat">${esc(r.compatible || "—")}</td>
+          <td class="scr-table-qty">${Number(r.quantity) || 0}</td>
+          <td>${esc(r.shelf || "—")}</td>
+        </tr>`).join("")}</tbody></table>`;
+      const link = document.getElementById("btnExportMissing");
+      if (link) link.href = `api/screens.php?action=export_missing${all ? "&all=1" : ""}`;
+    } catch (_) {}
+  }
+
+  function initScreenSections() {
+    document.querySelectorAll("[data-scr-sec]").forEach(btn => {
+      btn.addEventListener("click", () => switchScrSection(btn.getAttribute("data-scr-sec")));
+    });
+
+    /* ١ إضافة جهاز */
+    document.getElementById("scrAddDeviceForm")?.addEventListener("submit", submitAddDevice);
+    let dlTimer = 0;
+    document.getElementById("scrDevLinkSearch")?.addEventListener("input", e => {
+      window.clearTimeout(dlTimer);
+      const q = e.currentTarget.value.trim();
+      dlTimer = window.setTimeout(() => searchDevicesForGroup(q, "scrDevLinkResults", m => {
+        if (DEV_LINKS.some(x => x.id === m.id)) return;
+        DEV_LINKS.push(m);
+        paintPickedChips("scrDevLinkChips", DEV_LINKS);
+      }), 200);
+    });
+
+    /* ٣ نفس الاسكرينة */
+    let gTimer = 0;
+    document.getElementById("scrGroupSearch")?.addEventListener("input", e => {
+      window.clearTimeout(gTimer);
+      const q = e.currentTarget.value.trim();
+      gTimer = window.setTimeout(() => searchDevicesForGroup(q, "scrGroupResults", m => {
+        if (SCS.groupPicked.some(x => x.id === m.id)) return;
+        SCS.groupPicked.push(m);
+        paintGroupChips();
+      }), 200);
+    });
+    document.getElementById("btnMergeGroup")?.addEventListener("click", mergeGroup);
+
+    /* ٤ الرفوف */
+    let sTimer = 0;
+    document.getElementById("scrShelfSearch")?.addEventListener("input", e => {
+      window.clearTimeout(sTimer);
+      const q = e.currentTarget.value.trim();
+      if (q.length < 2) return;
+      paintLocateAnswerTo(q, "scrShelfResults", row => {
+        SCS.shelfTarget = { glass_no: row.glass_no || 0, device_ids: row.glass_no ? null : [row.id], label: row.label };
+        const t = document.getElementById("scrShelfTarget");
+        if (t) t.textContent = tr(`${row.label} → ${row.shelf || "بدون رف"}`, `${row.label} → ${row.shelf || "no shelf"}`);
+        const code = document.getElementById("scrShelfCode");
+        if (code) code.value = row.shelf_code || "";
+        const drawerEl = document.getElementById("scrShelfDrawer");
+        if (drawerEl) drawerEl.value = row.drawer_label || "";
+      });
+    });
+    document.getElementById("btnSaveShelfAssign")?.addEventListener("click", saveShelfAssign);
+
+    /* ٥ الناقص */
+    document.getElementById("btnMissingAll")?.addEventListener("click", e => {
+      const all = e.currentTarget.getAttribute("data-all") === "1";
+      e.currentTarget.setAttribute("data-all", all ? "0" : "1");
+      loadMissingList(!all);
+    });
+    paintDeviceCount();
+  }
+
+  /** نفس إجابة الرف بس بترسم في أي بوكس، وبترجّع الصف اللي اتختار */
+  async function paintLocateAnswerTo(q, boxId, onPick) {
+    const box = document.getElementById(boxId);
+    if (!box) return;
+    try {
+      const res = await apiFetch(`api/screens.php?action=locate&q=${encodeURIComponent(q)}`);
+      const rows = res.results || [];
+      box.innerHTML = rows.slice(0, 10).map((r, i) => `
+        <button type="button" class="scr-model-option" data-loc="${i}">
+          <i class="fa-solid fa-mobile-screen"></i> ${esc(r.label)}
+          ${r.glass_no ? `<em>#${r.glass_no}</em>` : ""}
+          <span class="scr-model-shelf">${esc(r.shelf || tr("بدون رف", "no shelf"))}</span>
+        </button>`).join("") || `<span class="scr-model-none">${tr("مفيش نتيجة", "No match")}</span>`;
+      box.querySelectorAll("[data-loc]").forEach(b => b.addEventListener("click", () => {
+        const row = rows[Number(b.getAttribute("data-loc"))];
+        if (row && onPick) onPick(row);
+        box.innerHTML = "";
+      }));
+    } catch (_) {}
+  }
+
   let screensInited = false;
   function bootScreens() {
     if (screensInited) return;
@@ -2537,7 +2879,8 @@
     const examples = (g.examples || []).map(x => esc(x)).join(" · ");
     const more = Number(g.device_count || 0) > (g.examples || []).length
       ? ` <em>+${Number(g.device_count) - (g.examples || []).length}</em>` : "";
-    const price = g.from_price != null ? fmtMoney(g.from_price) : tr("بدون اسكرينة", "no protector");
+    // الموظف بيشوف الرف مش السعر
+    const place = g.shelf ? esc(g.shelf) : tr("بدون رف", "no shelf");
     const size = glassSizeText(g);
     return `
       <div class="scr-glass-row" data-glass-no="${g.glass_no}">
@@ -2548,7 +2891,7 @@
         </div>
         <div class="scr-glass-meta">
           <span class="scr-glass-count"><i class="fa-solid fa-mobile-screen"></i> ${Number(g.device_count || 0)}</span>
-          <span class="scr-glass-price">${esc(price)}</span>
+          <span class="scr-glass-shelf"><i class="fa-solid fa-location-dot"></i> ${place}</span>
         </div>
         ${IS_ADMIN ? `<button type="button" class="btn btn-ghost btn-sm" data-glass-edit="${g.glass_no}"><i class="fa-solid fa-pen"></i></button>` : ""}
       </div>`;
@@ -2783,6 +3126,7 @@
         SCR.currentModel = null;
         window.clearTimeout(timer);
         const q = search.value.trim();
+        paintLocateAnswer(q);           // الرف على طول
         timer = window.setTimeout(() => {
           if (q.length >= 1) searchScreensFree(q);
           else {
@@ -2841,12 +3185,10 @@
     });
     document.getElementById("btnNewScreen")?.addEventListener("click", () => openScreenForm(0));
     initGlassNumbers();
+    initScreenSections();
     document.getElementById("btnManageTypes")?.addEventListener("click", () => {
-      const shell = document.getElementById("screenTypesShell");
-      if (shell) {
-        shell.style.display = shell.style.display === "none" ? "block" : "none";
-        if (shell.style.display === "block") shell.scrollIntoView({ behavior: "smooth", block: "start" });
-      }
+      switchScrSection("addType");
+      document.getElementById("scrSecAddType")?.scrollIntoView({ behavior: "smooth", block: "start" });
     });
     document.querySelectorAll("[data-close-shell]").forEach(btn => {
       btn.addEventListener("click", () => {

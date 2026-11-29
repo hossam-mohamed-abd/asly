@@ -29,6 +29,10 @@ function glassDetail(PDO $pdo, int $glassNo): ?array
     if (!$g) {
         return null;
     }
+    // رف الزجاجة: الأجهزة اللي عليها بتتاخد من نفس الرف
+    $g['shelf_code'] = trim((string)($g['shelf_code'] ?? ''));
+    $g['drawer_label'] = trim((string)($g['drawer_label'] ?? ''));
+    $g['shelf_label'] = trim($g['shelf_code'] . ($g['drawer_label'] !== '' ? ' - ' . $g['drawer_label'] : ''));
     $prot = $pdo->prepare('
         SELECT s.id, s.barcode, s.type_slug, s.sell_price, s.quantity, s.width_mm, s.height_mm, s.shelf_code
         FROM screen_glass_links l
@@ -76,6 +80,9 @@ function glassDetail(PDO $pdo, int $glassNo): ?array
         'height_mm' => $g['height_mm'] !== null ? round((float)$g['height_mm'], 2) : null,
         'diag_inch' => $g['diag_inch'] !== null ? round((float)$g['diag_inch'], 2) : null,
         'notes' => (string)($g['notes'] ?? ''),
+        'shelf_code' => (string)$g['shelf_code'],
+        'drawer_label' => (string)$g['drawer_label'],
+        'shelf_label' => (string)$g['shelf_label'],
         'protectors' => $protectors,
         'devices' => $devices,
         'device_count' => count($devices),
@@ -132,6 +139,21 @@ function glassList(PDO $pdo, string $q = '', int $limit = 400): array
     ") as $r) {
         $prices[(int)$r['glass_no']] = $r;
     }
+    // أنواع الاسكرينات المتاحة لكل رقم (النوع بسعر النوع، مش سعر الاسكرينة)
+    $typeRows = [];
+    $typeNames = [];
+    foreach (screenTypes($pdo) as $t) {
+        $typeNames[$t['slug']] = typeLabel($t, false);
+    }
+    foreach ($pdo->query("
+        SELECT l.glass_no, s.type_slug, COUNT(*) n
+        FROM screen_glass_links l
+        INNER JOIN screen_protectors s ON s.id = l.screen_id AND s.is_active = 1
+        WHERE l.glass_no IN ($in)
+        GROUP BY l.glass_no, s.type_slug
+    ") as $r) {
+        $typeRows[(int)$r['glass_no']][] = (string)$r['type_slug'];
+    }
     $out = [];
     foreach ($rows as $r) {
         $no = (int)$r['glass_no'];
@@ -144,8 +166,11 @@ function glassList(PDO $pdo, string $q = '', int $limit = 400): array
             'diag_inch' => $r['diag_inch'] !== null ? round((float)$r['diag_inch'], 2) : null,
             'device_count' => $counts[$no] ?? 0,
             'examples' => array_slice($phones, 0, 3),
+            'shelf' => trim((string)($r['shelf_code'] ?? '') . ((string)($r['drawer_label'] ?? '') !== '' ? ' - ' . $r['drawer_label'] : '')),
+            'shelf_code' => (string)($r['shelf_code'] ?? ''),
+            'drawer_label' => (string)($r['drawer_label'] ?? ''),
             'protector_count' => isset($prices[$no]) ? (int)$prices[$no]['n'] : 0,
-            'from_price' => isset($prices[$no]) ? (float)$prices[$no]['price'] : null,
+            'types' => array_map(fn($slug) => ['slug' => $slug, 'label' => $typeNames[$slug] ?? $slug], array_values(array_unique($typeRows[$no] ?? []))),
             'quantity' => isset($prices[$no]) ? (int)$prices[$no]['qty'] : 0,
         ];
     }
@@ -178,6 +203,113 @@ function nextGlassNumber(PDO $pdo): int
 }
 
 /** put the device on a glass number (and, when the glass is stocked, on the protectors of that number) */
+/**
+ * كل الأرقام اللي فيها أي جهاز من الدول اللي اختارهم المستخدم.
+ * الفكرة: لو جهاز واحد فيهم تبع مجموعة كبيرة، كل اللي اختارهم بينضموا للمجموعة دي.
+ */
+function glassGroupsOfDevices(PDO $pdo, array $deviceIds): array
+{
+    $ids = array_values(array_unique(array_filter(array_map('intval', $deviceIds))));
+    if (!$ids) {
+        return [];
+    }
+    $in = implode(',', $ids);
+    $out = [];
+    foreach ($pdo->query("SELECT DISTINCT glass_no FROM device_glass_map WHERE device_id IN ($in)") as $r) {
+        $out[] = (int)$r['glass_no'];
+    }
+    return $out;
+}
+
+/** بيضم أي أرقام لبعض لما يكون في جهاز مشترك بينهم — بيرجّع رقم المجموعة النهائي */
+function mergeGlassNumbers(PDO $pdo, array $glassNos): int
+{
+    $glassNos = array_values(array_unique(array_filter(array_map('intval', $glassNos))));
+    if (!$glassNos) {
+        return 0;
+    }
+    sort($glassNos);
+    $target = $glassNos[0];
+    $others = array_slice($glassNos, 1);
+    if (!$others) {
+        return $target;
+    }
+    $sqlite = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite';
+    $orIgnore = $sqlite ? 'INSERT OR IGNORE' : 'INSERT IGNORE';
+    $updateIgnore = $sqlite ? 'UPDATE OR IGNORE' : 'UPDATE IGNORE';
+    $absorbedLabels = [];
+    $absorbedShelves = [];
+    $touchedScreens = [];
+    foreach ($others as $old) {
+        $pdo->beginTransaction();
+        try {
+            $absorbedRow = $pdo->query('SELECT COALESCE(label, \'\') label, COALESCE(shelf_code, \'\') shelf_code, COALESCE(drawer_label, \'\') drawer_label FROM screen_glasses WHERE glass_no = ' . (int)$old)->fetch();
+            $label = (string)($absorbedRow['label'] ?? '');
+            // المجموعة اللي بتتشال بيسيب رفها لو الرف اللي بيفضل فاضي
+            if ((string)($absorbedRow['shelf_code'] ?? '') !== '') {
+                $absorbedShelves[] = [(string)$absorbedRow['shelf_code'], (string)($absorbedRow['drawer_label'] ?? '')];
+            }
+            // الأجهزة تروح على الرقم اللي بيفضل (المكرر بيتشال)
+            $pdo->prepare("$updateIgnore device_glass_map SET glass_no = ? WHERE glass_no = ?")->execute([$target, $old]);
+            $pdo->prepare('DELETE FROM device_glass_map WHERE glass_no = ?')->execute([$old]);
+            // الاسكرينات المربوطة بالرقم القديم تروح على الرقم اللي بيفضل
+            foreach ($pdo->query('SELECT screen_id FROM screen_glass_links WHERE glass_no = ' . (int)$old)->fetchAll(PDO::FETCH_COLUMN) as $sid) {
+                $touchedScreens[(int)$sid] = true;
+                $pdo->prepare($orIgnore . " INTO screen_glass_links (screen_id, glass_no, source) VALUES (?, ?, 'zeus')")->execute([(int)$sid, $target]);
+            }
+            $pdo->prepare('DELETE FROM screen_glass_links WHERE glass_no = ?')->execute([$old]);
+            $pdo->prepare('DELETE FROM screen_glasses WHERE glass_no = ?')->execute([$old]);
+            if ($label !== '') {
+                $absorbedLabels[] = $label;
+            }
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+    // ملاحظة واحدة باللي اتضم (من غير تكرار)
+    $absorbedLabels = array_values(array_unique(array_diff($absorbedLabels, [(string)$pdo->query('SELECT COALESCE(label, \'\') FROM screen_glasses WHERE glass_no = ' . (int)$target)->fetchColumn()])));
+    if ($absorbedLabels) {
+        $cur = (string)$pdo->query('SELECT COALESCE(notes, \'\') FROM screen_glasses WHERE glass_no = ' . (int)$target)->fetchColumn();
+        $cur = trim(preg_replace('/\s*\/ ضم:.*$/u', '', $cur));
+        $newNote = trim($cur . ' / ضم: ' . implode(' + ', $absorbedLabels));
+        $pdo->prepare('UPDATE screen_glasses SET notes = ? WHERE glass_no = ?')->execute([mb_substr($newNote, 0, 200), $target]);
+    }
+    if ($absorbedShelves) {
+        $keep = $pdo->query('SELECT COALESCE(shelf_code, \'\') shelf_code FROM screen_glasses WHERE glass_no = ' . (int)$target)->fetchColumn();
+        if (trim((string)$keep) === '') {
+            [$sc, $dl] = $absorbedShelves[0];
+            $pdo->prepare('UPDATE screen_glasses SET shelf_code = ?, drawer_label = ? WHERE glass_no = ?')->execute([$sc, $dl, $target]);
+        }
+    }
+    // التوافقات المتولدة من الأرقام اللي اتشالت تتشال بالكامل، بعدين تتبني على الرقم النهائي
+    try {
+        $pdo->prepare("DELETE FROM screen_compatibility WHERE link_type = 'sheet' AND screen_id IN (SELECT screen_id FROM screen_glass_links WHERE glass_no = ?)")->execute([$target]);
+    } catch (Throwable $e) {
+    }
+    rebuildGlassCompatibility($pdo, $target);
+    return $target;
+}
+
+/** بيرجّع توافقات الرقم من الأجهزة اللي عليه × الاسكرينات المربوطة بيه */
+function rebuildGlassCompatibility(PDO $pdo, int $glassNo): void
+{
+    $sqlite = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite';
+    $orIgnore = $sqlite ? 'INSERT OR IGNORE' : 'INSERT IGNORE';
+    try {
+        $pdo->prepare("DELETE FROM screen_compatibility WHERE link_type = 'sheet' AND screen_id IN (SELECT screen_id FROM screen_glass_links WHERE glass_no = ?)")->execute([$glassNo]);
+        $pdo->prepare($orIgnore . " INTO screen_compatibility (screen_id, model_id, link_type)
+            SELECT l.screen_id, m.device_id, 'sheet'
+            FROM screen_glass_links l JOIN device_glass_map m ON m.glass_no = l.glass_no
+            WHERE l.glass_no = ?")->execute([$glassNo]);
+    } catch (Throwable $e) {
+        // مفيش جدول لسه: مش مشكلة
+    }
+}
+
 function attachDeviceToGlass(PDO $pdo, int $deviceId, int $glassNo, string $source = 'manual'): int
 {
     if ($deviceId <= 0 || $glassNo <= 0) {
@@ -643,10 +775,11 @@ function screenQtyExpr(string $alias = ''): string
     return "CASE WHEN {$p}product_id IS NOT NULL THEN COALESCE((SELECT p.quantity FROM products p WHERE p.id = {$p}product_id), {$p}quantity) ELSE {$p}quantity END";
 }
 
+/** ترتيب الأنواع من جدول الأنواع نفسه — مفيش عدد ثابت ولا أسماء ثابتة */
 function typeOrderExpr(string $alias = ''): string
 {
     $p = $alias !== '' ? $alias . '.' : '';
-    return "CASE {$p}type_slug WHEN 'hd' THEN 1 WHEN 'banda' THEN 2 WHEN 'privacy' THEN 3 WHEN '9h' THEN 4 WHEN 'clear' THEN 5 ELSE 9 END";
+    return "COALESCE((SELECT ty.sort_order FROM screen_types ty WHERE ty.slug = {$p}type_slug), 999)";
 }
 
 function screenTypes(PDO $pdo): array
@@ -925,7 +1058,7 @@ function groupScreenRows(PDO $pdo, array $rows, bool $en, ?array $matchedModel =
             }
             return strcmp((string)$a['label'], (string)$b['label']);
         });
-        $prices = array_map(fn($t) => (float)$t['sell_price'], $types);
+        $prices = []; // مش بنبعت أسعار للموظف
         $anyLow = false;
         $anyStock = false;
         foreach ($types as $t) {
@@ -955,13 +1088,10 @@ function groupScreenRows(PDO $pdo, array $rows, bool $en, ?array $matchedModel =
         $card['diag_inch'] = $group['diag_inch'];
         $card['types'] = $types;
         $card['type_slugs'] = array_column($types, 'type_slug');
-        $card['prices'] = $prices;
-        $card['sell_price'] = $prices ? min($prices) : 0.0;
-        $card['price_max'] = $prices ? max($prices) : 0.0;
-        $card['has_multi_price'] = count(array_unique($prices)) > 1;
-        $card['price_label'] = $card['has_multi_price']
-            ? implode(' · ', array_map(fn($t) => $t['type_label'] . ' ' . number_format((float)$t['sell_price'], 0, '.', ''), $types))
-            : ($prices ? (string)round((float)$prices[0], 2) : '0');
+        // الموظف مبيشوفش أسعار خالص — بس الأنواع والرف
+        $card['type_label'] = implode(' · ', array_map(fn($t) => (string)($t['type_label'] ?? ''), $types));
+        $card['place_label'] = $card['place_label'] ?? 'غير محدد';
+        $card['shelf_label'] = $card['shelf_label'] ?? 'غير محدد';
         $card['sources'] = $source;
         $card['models'] = $models;
         $card['model_count'] = count($models);
@@ -1031,6 +1161,238 @@ function rankCardsByHits(array $cards, array $hits): array
     return $cards;
 }
 
+/**
+ * الموظف بيكتب اسم الجهاز وبيطلعله الرف بتاعه.
+ * بيرجّع الرف + رقم الزجاجة + اسم الزجاجة، ومفيش أي سعر.
+ */
+/** بيضمن إن كود الرف موجود في جدول الرفوف عشان يظهر في الاختيارات */
+function ensureShelfRow(PDO $pdo, string $code, ?string $label): void
+{
+    $code = trim($code);
+    if ($code === '') {
+        return;
+    }
+    $st = $pdo->prepare('SELECT id FROM shelves WHERE shelf_code = ?');
+    $st->execute([$code]);
+    $id = (int)$st->fetchColumn();
+    if ($id > 0) {
+        if ($label !== null && $label !== '') {
+            $pdo->prepare('UPDATE shelves SET label = ? WHERE id = ?')->execute([$label, $id]);
+        }
+        return;
+    }
+    try {
+        $pdo->prepare('INSERT INTO shelves (shelf_code, label, sort_order) VALUES (?, ?, 100)')->execute([$code, $label]);
+    } catch (Throwable $e) {
+        // موجود بالفعل
+    }
+}
+
+/** بيشيل أي سعر من أي رد بيروح للموظف: البيانات دي للمدير بس */
+function stripEmployeePrices($rows)
+{
+    if (!is_array($rows)) {
+        return $rows;
+    }
+    $drop = ['sell_price', 'purchase_price', 'min_sell_price', 'price_max', 'prices', 'price_label', 'cost_price', 'has_multi_price'];
+    $out = [];
+    foreach ($rows as $row) {
+        if (!is_array($row)) {
+            $out[] = $row;
+            continue;
+        }
+        foreach ($drop as $k) {
+            unset($row[$k]);
+        }
+        foreach (['types', 'protectors'] as $listKey) {
+            if (isset($row[$listKey]) && is_array($row[$listKey])) {
+                foreach ($row[$listKey] as $i => $item) {
+                    if (is_array($item)) {
+                        foreach ($drop as $k) {
+                            unset($row[$listKey][$i][$k]);
+                        }
+                    }
+                }
+            }
+        }
+        $out[] = $row;
+    }
+    return $out;
+}
+
+function locateDevice(PDO $pdo, string $q): array
+{
+    $q = trim($q);
+    if ($q === '') {
+        return [];
+    }
+    $like = '%' . $q . '%';
+    $st = $pdo->prepare('
+        SELECT d.id, d.brand, d.model_name, m.glass_no, g.label, g.shelf_code, g.drawer_label
+        FROM device_models d
+        LEFT JOIN device_glass_map m ON m.device_id = d.id
+        LEFT JOIN screen_glasses g ON g.glass_no = m.glass_no AND g.is_active = 1
+        WHERE d.is_active = 1 AND (d.model_name LIKE ? OR d.brand LIKE ? OR (d.brand || \' \' || d.model_name) LIKE ?)
+        ORDER BY (d.model_name = ?) DESC, LENGTH(d.model_name) ASC
+        LIMIT 25
+    ');
+    $st->execute([$like, $like, $like, $q]);
+    $rows = [];
+    foreach ($st->fetchAll() as $r) {
+        $shelf = trim((string)($r['shelf_code'] ?? '') . ((string)($r['drawer_label'] ?? '') !== '' ? ' - ' . $r['drawer_label'] : ''));
+        $rows[] = [
+            'id' => (int)$r['id'],
+            'brand' => (string)$r['brand'],
+            'model_name' => (string)$r['model_name'],
+            'label' => trim($r['brand'] . ' ' . $r['model_name']),
+            'glass_no' => $r['glass_no'] !== null ? (int)$r['glass_no'] : null,
+            'glass_label' => (string)($r['label'] ?? ''),
+            'shelf' => $shelf,
+            'shelf_code' => (string)($r['shelf_code'] ?? ''),
+            'drawer_label' => (string)($r['drawer_label'] ?? ''),
+        ];
+    }
+    return $rows;
+}
+
+/**
+ * التقرير: كل زجاجة/مجموعة عندنا — نوعها، رفها، والاستوك بتاعها.
+ * لو الاستوك صفر تبقى «ناقصة» وبتطلع في الملف عشان تتعرض على المورد.
+ * الأعمدة: اسم الجهاز الأساسي | التوافقات | الكمية
+ */
+function glassStockReport(PDO $pdo, bool $onlyMissing = false): array
+{
+    $typeNames = [];
+    foreach (screenTypes($pdo) as $t) {
+        $typeNames[$t['slug']] = typeLabel($t, false);
+    }
+    $rows = $pdo->query('SELECT * FROM screen_glasses WHERE is_active = 1 ORDER BY glass_no ASC')->fetchAll();
+    if (!$rows) {
+        return [];
+    }
+    $nos = array_map(fn($r) => (int)$r['glass_no'], $rows);
+    $in = implode(',', $nos);
+
+    // الأجهزة اللي على كل رقم
+    $members = [];
+    foreach ($pdo->query("
+        SELECT m.glass_no, d.brand, d.model_name
+        FROM device_glass_map m
+        INNER JOIN device_models d ON d.id = m.device_id AND d.is_active = 1
+        WHERE m.glass_no IN ($in)
+        ORDER BY d.brand ASC, d.model_name ASC
+    ") as $r) {
+        $members[(int)$r['glass_no']][] = labelForModel($r);
+    }
+    // الاستوك بيحتاج يتقري من products لو موجود
+    $stock = [];
+    foreach ($pdo->query("
+        SELECT l.glass_no,
+               COUNT(*) pieces,
+               COALESCE(SUM(" . screenQtyExpr('s') . "), 0) qty
+        FROM screen_glass_links l
+        INNER JOIN screen_protectors s ON s.id = l.screen_id AND s.is_active = 1
+        WHERE l.glass_no IN ($in)
+        GROUP BY l.glass_no
+    ") as $r) {
+        $stock[(int)$r['glass_no']] = ['pieces' => (int)$r['pieces'], 'qty' => (int)$r['qty']];
+    }
+    $types = [];
+    foreach ($pdo->query("
+        SELECT l.glass_no, s.type_slug
+        FROM screen_glass_links l
+        INNER JOIN screen_protectors s ON s.id = l.screen_id AND s.is_active = 1
+        WHERE l.glass_no IN ($in)
+        GROUP BY l.glass_no, s.type_slug
+        ORDER BY s.type_slug ASC
+    ") as $r) {
+        $types[(int)$r['glass_no']][] = $typeNames[$r['type_slug']] ?? $r['type_slug'];
+    }
+    $out = [];
+    foreach ($rows as $r) {
+        $no = (int)$r['glass_no'];
+        $qty = $stock[$no]['qty'] ?? 0;
+        $missing = ($stock[$no]['pieces'] ?? 0) === 0 || $qty <= 0;
+        if ($onlyMissing && !$missing) {
+            continue;
+        }
+        $list = $members[$no] ?? [];
+        $out[] = [
+            'glass_no' => $no,
+            'main_device' => (string)($r['label'] ?? ''),
+            'compatible' => implode(' • ', $list),
+            'compatible_count' => count($list),
+            'quantity' => $qty,
+            'pieces' => $stock[$no]['pieces'] ?? 0,
+            'missing' => $missing,
+            'shelf' => trim((string)($r['shelf_code'] ?? '') . ((string)($r['drawer_label'] ?? '') !== '' ? ' - ' . $r['drawer_label'] : '')),
+            'types' => implode(' / ', array_values(array_unique($types[$no] ?? []))),
+        ];
+    }
+    // الأصغر للأكبر زي ما طلبت
+    usort($out, fn($a, $b) => [$a['quantity'], $a['glass_no']] <=> [$b['quantity'], $b['glass_no']]);
+    return $out;
+}
+
+/** بيكتب ملف Excel حقيقي (xlsx) من غير أي مكتبة خارجية */
+function writeXlsx(string $path, array $header, array $rows, string $sheetName = 'Screens'): bool
+{
+    $col = static function (int $n): string {
+        $s = '';
+        while ($n > 0) {
+            $n--;
+            $s = chr(65 + ($n % 26)) . $s;
+            $n = intdiv($n, 26);
+        }
+        return $s;
+    };
+    $esc = static fn($v): string => htmlspecialchars((string)$v, ENT_QUOTES | ENT_XML1, 'UTF-8');
+    $xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        . '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        . '<sheetViews><sheetView workbookViewId="0" rightToLeft="1"/></sheetViews><sheetData>';
+    $line = 1;
+    $xml .= '<row r="1">';
+    foreach ($header as $i => $h) {
+        $xml .= '<c r="' . $col($i + 1) . '1" t="inlineStr" s="1"><is><t>' . $esc($h) . '</t></is></c>';
+    }
+    $xml .= '</row>';
+    foreach ($rows as $row) {
+        $line++;
+        $xml .= '<row r="' . $line . '">';
+        $i = 0;
+        foreach ($row as $v) {
+            $i++;
+            $ref = $col($i) . $line;
+            if (is_int($v) || is_float($v)) {
+                $xml .= '<c r="' . $ref . '"><v>' . $v . '</v></c>';
+            } else {
+                $xml .= '<c r="' . $ref . '" t="inlineStr"><is><t>' . $esc($v) . '</t></is></c>';
+            }
+        }
+        $xml .= '</row>';
+    }
+    $xml .= '</sheetData></worksheet>';
+    $files = [
+        '[Content_Types].xml' => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>',
+        '_rels/.rels' => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+        'xl/workbook.xml' => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="' . $esc(mb_substr($sheetName, 0, 28)) . '" sheetId="1" r:id="rId1"/></sheets></workbook>',
+        'xl/_rels/workbook.xml.rels' => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>',
+        'xl/styles.xml' => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs></styleSheet>',
+        'xl/worksheets/sheet1.xml' => $xml,
+    ];
+    if (class_exists('ZipArchive')) {
+        $zip = new ZipArchive();
+        if ($zip->open($path, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+            return false;
+        }
+        foreach ($files as $name => $body) {
+            $zip->addFromString($name, $body);
+        }
+        return $zip->close();
+    }
+    return false;
+}
+
 /* -------------------------------------------------------------- GET actions */
 
 if ($method === 'GET') {
@@ -1095,6 +1457,10 @@ if ($method === 'GET') {
                 'sort_order' => (int)$t['sort_order'],
             ];
         }
+        // الموظف مبياخدش أسعار من السيرفر أصلاً — الكروت بتتقلّم قبل ما تتبعت
+        if (!$isAdmin) {
+            $rows = stripEmployeePrices($rows);
+        }
         jsonResponse([
             'ok' => true,
             'screens' => $rows,
@@ -1120,6 +1486,33 @@ if ($method === 'GET') {
         ]);
     }
 
+    if ($action === 'missing_report') {
+        $rows = glassStockReport($pdo, ($_GET['all'] ?? '') !== '1');
+        $total = array_sum(array_map(fn($r) => (int)$r['pieces'], $rows));
+        jsonResponse(['ok' => true, 'rows' => $rows, 'count' => count($rows), 'pieces' => $total, 'currency' => 'EGP']);
+    }
+    if ($action === 'export_missing') {
+        $rows = glassStockReport($pdo, ($_GET['all'] ?? '') !== '1');
+        $table = [];
+        foreach ($rows as $r) {
+            $table[] = [$r['main_device'], $r['compatible'], (int)$r['quantity']];
+        }
+        $file = sys_get_temp_dir() . '/asly_screens_' . date('Ymd_His') . '.xlsx';
+        if (!writeXlsx($file, ['اسم الجهاز الأساسي', 'التوافقات', 'الكمية'], $table, 'الاسكرينات الناقصة')) {
+            jsonResponse(['ok' => false, 'error' => $en ? 'Could not build the Excel file.' : 'مش قادر أبني ملف الاكسل.'], 500);
+        }
+        header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        header('Content-Disposition: attachment; filename="asly-missing-screens-' . date('Y-m-d') . '.xlsx"');
+        header('Content-Length: ' . filesize($file));
+        header('Cache-Control: no-store');
+        readfile($file);
+        @unlink($file);
+        exit;
+    }
+    if ($action === 'locate') {
+        $rows = locateDevice($pdo, (string)($_GET['q'] ?? ''));
+        jsonResponse(['ok' => true, 'query' => (string)($_GET['q'] ?? ''), 'results' => $rows]);
+    }
     if ($action === 'glass') {
         $no = (int)($_GET['no'] ?? 0);
         $glass = glassDetail($pdo, $no);
@@ -1192,7 +1585,7 @@ if ($method === 'GET') {
             'ok' => true,
             'query' => $q,
             'hits' => $hits,
-            'screens' => $screens,
+            'screens' => $isAdmin ? $screens : stripEmployeePrices($screens),
             'with_protector' => $withProtector,
             'model' => $hits[0] ?? null,
             'is_admin' => $isAdmin,
@@ -1422,13 +1815,20 @@ if ($action === 'save_type') {
     $slug = strtolower(trim((string)($input['slug'] ?? '')));
     $nameAr = trim((string)($input['name_ar'] ?? ''));
     $nameEn = trim((string)($input['name_en'] ?? ''));
-    $sort = (int)($input['sort_order'] ?? 100);
+    if ($nameAr === '' && $nameEn === '') {
+        // الأدمن بيكتب اسم النوع بس
+        $nameAr = trim((string)($input['name'] ?? ''));
+    }
+    $sort = (int)($input['sort_order'] ?? 0);
     if ($slug === '') {
         $slug = preg_replace('/[^a-z0-9]+/', '_', strtolower($nameEn ?: $nameAr)) ?: '';
         $slug = trim((string)$slug, '_');
     }
     if ($slug === '' || ($nameAr === '' && $nameEn === '')) {
         jsonResponse(['ok' => false, 'error' => $en ? 'Type name is required.' : 'اسم النوع مطلوب.'], 400);
+    }
+    if ($sort <= 0) {
+        $sort = 10 * (1 + (int)$pdo->query('SELECT COUNT(*) FROM screen_types')->fetchColumn());
     }
     $exists = $pdo->prepare('SELECT slug FROM screen_types WHERE slug = ?');
     $exists->execute([$slug]);
@@ -1460,6 +1860,68 @@ if ($action === 'save_type') {
     }
     // compatibility never comes from the screen size: the ZEUS sheets and the admin's own links own it
     jsonResponse(['ok' => true, 'message' => $en ? 'Type saved and all prices updated.' : 'تم حفظ النوع وتحديث أسعار كل الاسكرينات.']);
+}
+
+/* رف لمجموعة كاملة أو لجهاز لوحده — بنفس المنطق: المجموعة هي اللي بتاخد الرف */
+if ($action === 'set_shelf') {
+    $shelf = trim((string)($input['shelf_code'] ?? ''));
+    $drawer = trim((string)($input['drawer_label'] ?? ''));
+    $glassNo = (int)($input['glass_no'] ?? 0);
+    $deviceIds = array_values(array_filter(array_map('intval', (array)($input['device_ids'] ?? []))));
+    if ($glassNo <= 0 && $deviceIds) {
+        // لو اتبعت أجهزة، بنجيب أرقام الزجاج بتاعتها ونضمها كلها في رقم واحد
+        $nos = [];
+        $st = $pdo->prepare('SELECT glass_no FROM device_glass_map WHERE device_id = ?');
+        foreach ($deviceIds as $did) {
+            $st->execute([$did]);
+            $nos[] = (int)$st->fetchColumn();
+        }
+        $nos = array_values(array_filter($nos));
+        if ($nos) {
+            $glassNo = mergeGlassNumbers($pdo, $nos);
+        } else {
+            // الجهاز لسه ملوش رقم: بنعمل رقم جديد باسمه ونحطه عليه
+            $first = $deviceIds[0];
+            $st2 = $pdo->prepare('SELECT brand, model_name FROM device_models WHERE id = ?');
+            $st2->execute([$first]);
+            $dev = $st2->fetch() ?: [];
+            $glassNo = nextGlassNumber($pdo);
+            $pdo->prepare('INSERT INTO screen_glasses (glass_no, label, is_active, created_at) VALUES (?, ?, 1, ?)')
+                ->execute([$glassNo, trim((string)($dev['brand'] ?? '') . ' ' . (string)($dev['model_name'] ?? '')), date('Y-m-d H:i:s')]);
+            foreach ($deviceIds as $did) {
+                attachDeviceToGlass($pdo, $did, $glassNo, 'manual');
+            }
+            rebuildGlassCompatibility($pdo, $glassNo);
+        }
+        if ($glassNo <= 0) {
+            jsonResponse(['ok' => false, 'error' => $en ? 'Those devices are not on any glass yet.' : 'الأجهزة دي مش مربوطة بأي زجاجة لحد دلوقتي.'], 404);
+        }
+    }
+    if ($glassNo <= 0) {
+        jsonResponse(['ok' => false, 'error' => $en ? 'Pick a group or a device.' : 'اختار مجموعة یا جهاز.'], 400);
+    }
+    $st = $pdo->prepare('UPDATE screen_glasses SET shelf_code = ?, drawer_label = ? WHERE glass_no = ?');
+    $st->execute([$shelf, $drawer, $glassNo]);
+    if ($shelf !== '') {
+        ensureShelfRow($pdo, $shelf, null);
+    }
+    jsonResponse([
+        'ok' => true,
+        'glass_no' => $glassNo,
+        'shelf' => trim($shelf . ($drawer !== '' ? ' - ' . $drawer : '')),
+        'message' => $en ? 'Shelf updated for the whole group.' : 'الرف اتظبط للمجموعة كلها.',
+        'glass' => glassDetail($pdo, $glassNo),
+    ]);
+}
+
+if ($action === 'save_shelf') {
+    $code = strtoupper(trim((string)($input['shelf_code'] ?? '')));
+    $label = trim((string)($input['label'] ?? ''));
+    if ($code === '') {
+        jsonResponse(['ok' => false, 'error' => $en ? 'Shelf code is required.' : 'كود الرف مطلوب.'], 400);
+    }
+    ensureShelfRow($pdo, $code, $label !== '' ? $label : null);
+    jsonResponse(['ok' => true, 'message' => $en ? 'Shelf saved.' : 'الرف اتسجل.', 'shelf_code' => $code]);
 }
 
 if ($action === 'delete_type') {
@@ -1652,9 +2114,11 @@ if ($action === 'save_glass') {
     $w = $dim($input['width_mm'] ?? null);
     $h = $dim($input['height_mm'] ?? null);
     $inch = $dim($input['diag_inch'] ?? null);
+    $shelf = trim((string)($input['shelf_code'] ?? ''));
+    $drawer = trim((string)($input['drawer_label'] ?? ''));
     if ($no > 0) {
-        $st = $pdo->prepare('UPDATE screen_glasses SET label = ?, notes = ?, width_mm = ?, height_mm = ?, diag_inch = ? WHERE glass_no = ?');
-        $st->execute([$label, $notes, $w, $h, $inch, $no]);
+        $st = $pdo->prepare('UPDATE screen_glasses SET label = ?, notes = ?, shelf_code = ?, drawer_label = ?, width_mm = ?, height_mm = ?, diag_inch = ? WHERE glass_no = ?');
+        $st->execute([$label, $notes, $shelf, $drawer, $w, $h, $inch, $no]);
         if ($st->rowCount() === 0) {
             $chk = $pdo->prepare('SELECT COUNT(*) FROM screen_glasses WHERE glass_no = ?');
             $chk->execute([$no]);
@@ -1664,8 +2128,8 @@ if ($action === 'save_glass') {
         }
     } else {
         $no = nextGlassNumber($pdo);
-        $pdo->prepare('INSERT INTO screen_glasses (glass_no, label, width_mm, height_mm, diag_inch, notes, is_active, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?)')
-            ->execute([$no, $label, $w, $h, $inch, $notes, date('Y-m-d H:i:s')]);
+        $pdo->prepare('INSERT INTO screen_glasses (glass_no, label, shelf_code, drawer_label, width_mm, height_mm, diag_inch, notes, is_active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)')
+            ->execute([$no, $label, $shelf, $drawer, $w, $h, $inch, $notes, date('Y-m-d H:i:s')]);
     }
     // a phone picked from the search joins the number straight away
     $linkedDevices = 0;
@@ -1716,18 +2180,35 @@ if ($action === 'assign_glass') {
         $ids[] = (int)$input['model_id'];
     }
     $ids = array_values(array_unique(array_filter($ids)));
+
+    // لو أي جهاز منهم أصلاً في مجموعة تانية، كله بيتجمع في رقم واحد
+    $existing = glassGroupsOfDevices($pdo, $ids);
+    $mergeWith = array_values(array_unique(array_merge([$no], $existing)));
+    $finalNo = $no;
+    if (count($existing) > 0) {
+        $finalNo = mergeGlassNumbers($pdo, $mergeWith);
+    }
+
     $linked = 0;
     foreach ($ids as $did) {
-        $linked += attachDeviceToGlass($pdo, $did, $no, 'manual');
+        $linked += attachDeviceToGlass($pdo, $did, $finalNo, 'manual');
     }
+    rebuildGlassCompatibility($pdo, $finalNo);
+    $merged = count($existing) > 0 && $finalNo !== $no;
     jsonResponse([
         'ok' => true,
-        'message' => $en
-            ? count($ids) . ' device(s) now share glass #' . $no
-            : count($ids) . ' جهاز بقوا على زجاجة رقم ' . $no,
+        'glass_no' => $finalNo,
+        'merged' => $mergeWith,
+        'message' => $merged
+            ? ($en
+                ? 'These phones all share one glass — the numbers were merged into #' . $finalNo . '.'
+                : 'الأجهزة دي كلها نفس الاسكرينة — الأرقام اتجمعت في رقم ' . $finalNo . '.')
+            : ($en
+                ? count($ids) . ' device(s) now share glass #' . $finalNo
+                : count($ids) . ' جهاز بقوا على زجاجة رقم ' . $finalNo),
         'devices' => count($ids),
         'protectors_linked' => $linked,
-        'glass' => glassDetail($pdo, $no),
+        'glass' => glassDetail($pdo, $finalNo),
     ]);
 }
 
