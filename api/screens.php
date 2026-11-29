@@ -960,6 +960,19 @@ function decorateScreens(PDO $pdo, array $rows): array
     return $rows;
 }
 
+/** صورة الجهاز جاهزة للعرض: اللينك الخارجي زي ما هو، والملف المحلي بياخد مسار التطبيق */
+function deviceImageUrl($url): string
+{
+    $url = trim((string)$url);
+    if ($url === '') {
+        return '';
+    }
+    if (preg_match('#^https?://#i', $url)) {
+        return $url;
+    }
+    return appUrl($url);
+}
+
 function labelForModel(array $model): string
 {
     $brand = trim((string)($model['brand'] ?? ''));
@@ -1882,7 +1895,7 @@ if ($method === 'GET') {
                 'brand' => (string)$r['brand'],
                 'model_name' => (string)$r['model_name'],
                 'label' => labelForModel($r),
-                'image' => (string)($r['image_url'] ?? ''),
+                'image' => deviceImageUrl($r['image_url'] ?? ''),
                 'slug' => (string)($r['image_slug'] ?? ''),
                 'screen_inch' => $r['screen_inch'] !== null ? (float)$r['screen_inch'] : null,
             ];
@@ -1945,7 +1958,7 @@ if ($method === 'GET') {
                     'label' => $dev,
                     'device_kind' => (string)($r['device_kind'] ?? 'phone'),
                     'screen_inch' => $r['screen_inch'] !== null ? (float)$r['screen_inch'] : null,
-                    'image' => (string)($r['image_url'] ?? ''),
+                    'image' => deviceImageUrl($r['image_url'] ?? ''),
                     'slug' => (string)($r['image_slug'] ?? ''),
                     'glass_numbers' => array_map(fn($g) => $g['glass_no'], $map[(int)$r['id']] ?? []),
                     'glasses' => $map[(int)$r['id']] ?? [],
