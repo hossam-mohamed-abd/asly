@@ -979,6 +979,16 @@ function deviceImageSrc(array $row): string
     return deviceImageUrlFor($row);
 }
 
+/** لينك صورة حطّه الأدمن بنفسه (مش لينك كتالوج) — ده اللي يبان في نافذة التعديل */
+function deviceManualImage(array $row): string
+{
+    $u = trim((string)($row['image_url'] ?? ''));
+    if ($u === '' || !preg_match('#^https?://#i', $u)) {
+        return '';
+    }
+    return stripos($u, 'gsmarena.com') === false ? $u : '';
+}
+
 function labelForModel(array $model): string
 {
     $brand = trim((string)($model['brand'] ?? ''));
@@ -1874,9 +1884,10 @@ if ($method === 'GET') {
      */
     if ($action === 'device_search') {
         $q = trim((string)($_GET['q'] ?? ''));
-        $limit = min(120, max(10, (int)($_GET['limit'] ?? 60)));
+        $per = min(60, max(6, (int)($_GET['per_page'] ?? 12)));
+        $page = max(1, (int)($_GET['page'] ?? 1));
         if ($q === '') {
-            jsonResponse(['ok' => true, 'query' => '', 'devices' => [], 'total' => 0]);
+            jsonResponse(['ok' => true, 'query' => '', 'devices' => [], 'total' => 0, 'page' => 1, 'pages' => 1]);
         }
         $like = '%' . $q . '%';
         $brand = trim((string)($_GET['brand'] ?? ''));
@@ -1889,7 +1900,7 @@ if ($method === 'GET') {
         $sql = 'SELECT d.id, d.brand, d.model_name, d.screen_inch, d.image_url, d.image_slug, d.image_alt
                 FROM device_models d WHERE ' . implode(' AND ', $where) . '
                 ORDER BY (d.model_name = ?) DESC, (d.model_name LIKE ?) DESC, d.model_name ASC
-                LIMIT ' . $limit;
+                LIMIT ' . $per . ' OFFSET ' . (($page - 1) * $per);
         $params[] = $q;
         $params[] = $q . '%';
         $stmt = $pdo->prepare($sql);
@@ -1903,13 +1914,23 @@ if ($method === 'GET') {
                 'model_name' => (string)$r['model_name'],
                 'label' => labelForModel($r),
                 'image' => deviceImageSrc($r),
+                'image_manual' => deviceManualImage($r),
                 'slug' => (string)($r['image_slug'] ?? ''),
                 'screen_inch' => $r['screen_inch'] !== null ? (float)$r['screen_inch'] : null,
             ];
         }
         $cnt = $pdo->prepare('SELECT COUNT(*) FROM device_models d WHERE ' . implode(' AND ', $where));
         $cnt->execute(array_slice($params, 0, count($params) - 2));
-        jsonResponse(['ok' => true, 'query' => $q, 'devices' => $out, 'total' => (int)$cnt->fetchColumn()]);
+        $total = (int)$cnt->fetchColumn();
+        jsonResponse([
+            'ok' => true,
+            'query' => $q,
+            'devices' => $out,
+            'total' => $total,
+            'page' => $page,
+            'per_page' => $per,
+            'pages' => max(1, (int)ceil($total / $per)),
+        ]);
     }
 
     /** كل أجهزة ماركة واحدة، بالصفحات، وكل جهاز جاي مع رقم زجاجته ورفّه */
@@ -1967,7 +1988,7 @@ if ($method === 'GET') {
                     'device_kind' => (string)($r['device_kind'] ?? 'phone'),
                     'screen_inch' => $r['screen_inch'] !== null ? (float)$r['screen_inch'] : null,
                     'image' => deviceImageSrc($r),
-                    'image_manual' => preg_match('#^https?://#i', trim((string)($r['image_url'] ?? ''))) ? trim((string)$r['image_url']) : '',
+                    'image_manual' => deviceManualImage($r),
                     'slug' => (string)($r['image_slug'] ?? ''),
                     'glass_numbers' => array_map(fn($g) => $g['glass_no'], $map[(int)$r['id']] ?? []),
                     'glasses' => $map[(int)$r['id']] ?? [],

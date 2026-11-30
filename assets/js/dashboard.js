@@ -2558,7 +2558,9 @@
   }
 
   /* ============== مستعرض الأجهزة: كل ماركة لوحدها، وكل جهاز بصورته ============== */
-  const BRW = { brand: "", page: 1, q: "", brandList: [], devices: [], total: 0, pages: 1, search: "" };
+  /* قد إيه كارت في الصفحة: الماركة صفّين، والبحث صف واحد ونص — والباقي صفحات */
+  const BRAND_PER_PAGE = 12;
+  const BRW = { brand: "", page: 1, q: "", brandList: [], devices: [], total: 0, pages: 1, search: "", searchPage: 1, searchPages: 1 };
 
   async function loadBrandList() {
     const box = document.getElementById("scrBrandMenu");
@@ -2639,7 +2641,7 @@
     BRW.page = page || 1;
     list.innerHTML = `<div class="scr-brand-loading"><i class="fa-solid fa-spinner fa-spin"></i></div>`;
     try {
-      const params = new URLSearchParams({ action: "brand_devices", brand: BRW.brand, page: String(BRW.page), per_page: "48" });
+      const params = new URLSearchParams({ action: "brand_devices", brand: BRW.brand, page: String(BRW.page), per_page: String(BRAND_PER_PAGE) });
       if (BRW.q) params.set("q", BRW.q);
       const res = await apiFetch(`api/screens.php?${params.toString()}`);
       BRW.devices = res.devices || [];
@@ -2786,7 +2788,10 @@
   }
 
   /** بحث في كل الأجهزة (أي ماركة) — كروت بالصور وبرضه صفحات */
-  async function searchAllDevices(q) {
+  /* البحث: نتيجة واحدة بس في الصف، والباقي في صفحات — مفيش سكرول طويل */
+  const SEARCH_PER_PAGE = 12;
+
+  async function searchAllDevices(q, page) {
     const list = document.getElementById("scrBrandDevices");
     const head = document.getElementById("scrBrandHead");
     const bar = document.getElementById("scrBrandPager");
@@ -2794,20 +2799,24 @@
     const term = (q || "").trim();
     if (term.length < 2) {
       BRW.search = "";
+      BRW.searchPage = 1;
       if (head) head.innerHTML = "";
       if (bar) bar.innerHTML = "";
       await loadBrandDevices(1);
       return;
     }
     BRW.search = term;
-    if (bar) bar.innerHTML = "";
+    BRW.searchPage = Math.max(1, Number(page) || 1);
     list.innerHTML = `<div class="scr-brand-loading"><i class="fa-solid fa-spinner fa-spin"></i></div>`;
     try {
-      const res = await apiFetch(`api/screens.php?action=device_search&limit=120&q=${encodeURIComponent(term)}`);
+      const res = await apiFetch(`api/screens.php?action=device_search&per_page=${SEARCH_PER_PAGE}&page=${BRW.searchPage}&q=${encodeURIComponent(term)}`);
       const rows = res.devices || [];
+      const total = Number(res.total) || 0;
+      const pages = Math.max(1, Number(res.pages) || 1);
+      BRW.searchPages = pages;
       if (head) {
         head.innerHTML = `<strong>${tr("نتيجة البحث", "Search results")}: ${esc(term)}</strong>
-          <span>${res.total} ${tr("جهاز", "devices")}${res.total > rows.length ? ` · ${tr("بيظهر أول", "showing first")} ${rows.length}` : ""}</span>`;
+          <span>${total} ${tr("جهاز", "devices")} · ${tr("صفحة", "page")} ${res.page || BRW.searchPage}/${pages}</span>`;
       }
       list.innerHTML = rows.map(d => deviceCard({
         id: d.id, brand: d.brand, model_name: d.label, image: d.image, glasses: []
@@ -2831,9 +2840,43 @@
           deleteDeviceForever(dev ? { id: dev.id, brand: dev.brand, model_name: dev.label } : { id: Number(btn.getAttribute("data-dev-del")) });
         });
       });
+      paintSearchPager(pages);
     } catch (err) {
       list.innerHTML = `<p class="scr-hint">${esc(err.message)}</p>`;
     }
+  }
+
+  /* صفحات البحث: نفس شكل صفحات الماركة */
+  function paintSearchPager(pages) {
+    const bar = document.getElementById("scrBrandPager");
+    if (!bar) return;
+    const total = Math.max(1, Number(pages) || 1);
+    const cur = Math.min(Math.max(1, BRW.searchPage || 1), total);
+    if (total <= 1) { bar.innerHTML = ""; return; }
+    const nums = [];
+    const push = (n) => { if (!nums.includes(n)) nums.push(n); };
+    push(1);
+    for (let i = cur - 1; i <= cur + 1; i++) if (i > 1 && i < total) push(i);
+    if (total > 1) push(total);
+    nums.sort((a, b) => a - b);
+    let html = `<button type="button" class="scr-pager-num" data-spage="${cur - 1}" ${cur === 1 ? "disabled" : ""}><i class="fa-solid fa-chevron-right"></i></button>`;
+    let prev = 0;
+    nums.forEach(n => {
+      if (prev && n - prev > 1) html += `<span class="scr-pager-gap">…</span>`;
+      html += `<button type="button" class="scr-pager-num${n === cur ? " is-active" : ""}" data-spage="${n}">${n}</button>`;
+      prev = n;
+    });
+    html += `<button type="button" class="scr-pager-num" data-spage="${cur + 1}" ${cur === total ? "disabled" : ""}><i class="fa-solid fa-chevron-left"></i></button>`;
+    bar.innerHTML = html;
+    bar.querySelectorAll("[data-spage]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const n = Number(btn.getAttribute("data-spage"));
+        if (!n || n === cur || n < 1 || n > total) return;
+        searchAllDevices(BRW.search, n);
+        const box = document.getElementById("scrBrandDevices");
+        if (box && typeof box.scrollIntoView === "function") box.scrollIntoView({ block: "nearest" });
+      });
+    });
   }
 
   /**
@@ -3375,12 +3418,12 @@
     document.getElementById("scrDeviceSearch")?.addEventListener("input", e => {
       window.clearTimeout(devTimer);
       const q = e.currentTarget.value.trim();
-      devTimer = window.setTimeout(() => searchAllDevices(q), 220);
+      devTimer = window.setTimeout(() => searchAllDevices(q, 1), 220);
     });
     document.getElementById("btnDeviceSearchClear")?.addEventListener("click", () => {
       const inp = document.getElementById("scrDeviceSearch");
       if (inp) inp.value = "";
-      searchAllDevices("");
+      searchAllDevices("", 1);
     });
     // لوحة الرفوف/الأسماء/الناقص اتشالت من القسم — الأجهزة بس هي اللي فاضلة
 
