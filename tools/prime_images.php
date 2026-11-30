@@ -54,8 +54,7 @@ if (!empty($_GET['status'])) {
             $local++;
         }
     }
-    $linked = (int)$pdo->query("SELECT COUNT(*) FROM device_models WHERE image_url LIKE 'uploads/devices/%'")->fetchColumn();
-    echo "إجمالي الأجهزة: {$total}\nصور متخزّنة على السيرفر: {$local}\nصفوف مربوطة بالصورة المحلية: {$linked}\nالباقي: " . max(0, $total - $local) . "\n";
+    echo "إجمالي الأجهزة: {$total}\nصور متخزّنة على السيرفر: {$local}\nالباقي: " . max(0, $total - $local) . "\n";
     exit;
 }
 

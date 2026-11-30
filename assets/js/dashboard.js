@@ -3163,6 +3163,14 @@
     /* مستعرض الأجهزة: الماركات على الشريط + أول ماركة مفتوحة */
     paintBrandOptions();
 
+    /* تجهيز الصور في الخلفية مرة واحدة كل فتحة — مش بيستنّى ومش بيعطّل أي حاجة.
+       لو السيرفر مش مسموح له بالاتصال الخارجي، بيفضل يرجّع بسرعة وخلاص. */
+    try {
+      fetch(apiUrl("tools/prime_images.php?limit=40&seconds=8"), { method: "GET", credentials: "same-origin" })
+        .then(r => r.text())
+        .catch(() => {});
+    } catch (_) {}
+
     /* ١ إضافة جهاز */
     document.getElementById("scrAddDeviceForm")?.addEventListener("submit", submitAddDevice);
     document.getElementById("scrAddBrandForm")?.addEventListener("submit", async (e) => {
