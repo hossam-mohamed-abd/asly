@@ -109,6 +109,20 @@ if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
+/** يفتح الـ session من غير ما يقفلها — الصور بتتقري في نفس وقت باقي الطلبات */
+function appSessionOpenReadOnly(): void
+{
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        return;
+    }
+    $sessName = preg_replace('/[^a-zA-Z0-9_]/', '', aslyEnv('SESSION_NAME', 'ASLY_SESSID')) ?: 'ASLY_SESSID';
+    if (isset($_COOKIE[$sessName])) {
+        session_name($sessName);
+        // read_and_close: مش بنقفل الـ session لباقي الطلبات، فمفيش تعليق/ريلود
+        @session_start(['read_and_close' => true]);
+    }
+}
+
 function appBasePath(): string
 {
     $scriptName = str_replace('\\', '/', $_SERVER['SCRIPT_NAME'] ?? '');

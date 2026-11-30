@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../includes/device_images.php';
 
 $user = requireLoginApi();
 $pdo = Database::getConnection();
@@ -975,29 +976,7 @@ function deviceImageUrl($url): string
 /** رابط صورة الجهاز اللي المتصفح يشوفه: الصورة بتتقدم من عندنا (image.php) عشان hotlink GSMArena */
 function deviceImageSrc(array $row): string
 {
-    $local = trim((string)($row['image_url'] ?? ''));
-    // صورة نزّلها المستخدم جوه المشروع → تتعرض زي ما هي
-    if ($local !== '' && !preg_match('#^https?://#i', $local)) {
-        return appUrl($local);
-    }
-    $slug = trim((string)($row['image_slug'] ?? ''));
-    if ($slug === '') {
-        return deviceImageUrl($local);
-    }
-    $q = ['slug' => $slug];
-    $alt = trim((string)($row['image_alt'] ?? ''));
-    if ($alt !== '') {
-        $q['alt'] = $alt;
-    }
-    $brand = trim((string)($row['brand'] ?? ''));
-    $model = trim((string)($row['model_name'] ?? ''));
-    if ($brand !== '') {
-        $q['b'] = $brand;
-    }
-    if ($model !== '') {
-        $q['m'] = $model;
-    }
-    return appUrl('image.php') . '?' . http_build_query($q);
+    return deviceImageUrlFor($row);
 }
 
 function labelForModel(array $model): string
@@ -1917,6 +1896,7 @@ if ($method === 'GET') {
         $stmt->execute($params);
         $out = [];
         foreach ($stmt->fetchAll() as $r) {
+            $r['image_real'] = deviceImageSlugFromCatalog((string)($r['image_slug'] ?? ''));
             $out[] = [
                 'id' => (int)$r['id'],
                 'brand' => (string)$r['brand'],
@@ -1978,6 +1958,7 @@ if ($method === 'GET') {
             }
             foreach ($rows as $r) {
                 $dev = labelForModel($r);
+                $r['image_real'] = deviceImageSlugFromCatalog((string)($r['image_slug'] ?? ''));
                 $out[] = [
                     'id' => (int)$r['id'],
                     'brand' => (string)$r['brand'],

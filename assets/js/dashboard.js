@@ -2625,6 +2625,7 @@
       }
       list.innerHTML = BRW.devices.map(d => deviceCard(d)).join("") ||
         `<p class="scr-hint">${tr("مفيش جهاز بالاسم ده في الماركة", "No device by that name in this brand")}</p>`;
+      watchDeviceImages(list);
       list.querySelectorAll("[data-dev-setglass]").forEach(btn => {
         btn.addEventListener("click", () => {
           const dev = BRW.devices.find(x => Number(x.id) === Number(btn.getAttribute("data-dev-setglass")));
@@ -2638,15 +2639,33 @@
   }
 
   /** كارت جهاز: صورة + اسم + رقمه أو «لسه ملهاش مجموعة» */
+  /* كارت بديل جوه المتصفح: صورة SVG فيها اسم الجهاز — بتتعرض لو الصورة مش موجودة */
+  function devicePhDataUri(name, brand) {
+    const esc2 = t => String(t || "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const title = String(name || brand || "?").slice(0, 28);
+    const sub = brand && brand !== name ? String(brand).slice(0, 20) : "";
+    const size = title.length > 20 ? 15 : (title.length > 14 ? 18 : 22);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240">`
+      + `<rect width="240" height="240" rx="18" fill="#f1f7f7"/>`
+      + `<rect x="88" y="30" width="64" height="104" rx="10" fill="none" stroke="#a9c8cb" stroke-width="3"/>`
+      + `<rect x="104" y="42" width="32" height="66" rx="4" fill="#d7e9ea"/>`
+      + `<circle cx="120" cy="122" r="4" fill="#a9c8cb"/>`
+      + `<text x="120" y="172" font-family="system-ui,Segoe UI,Roboto,sans-serif" font-size="${size}" font-weight="700" fill="#0f172a" text-anchor="middle">${esc2(title)}</text>`
+      + (sub ? `<text x="120" y="196" font-family="system-ui,Segoe UI,Roboto,sans-serif" font-size="13" font-weight="600" fill="#64748b" text-anchor="middle">${esc2(sub)}</text>` : "")
+      + `</svg>`;
+    return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+  }
+
   function deviceCard(d) {
     const glass = (d.glasses || [])[0];
-    // الصورة بلينك من الكتالوج — لو اللينك مش راضي يفتح بنجرّب اللينك البديل، وبعدها أيقونة موبايل
-    // الصورة بتيجي من عندنا (image.php) ولو مش متاحة بيرجّع صورة بديلة فيها الاسم،
-    // فالكارت مش بيبقى فاضي أبدًا. لو حتى السيرفر وقع: أيقونة موبايل.
+    // الصورة بتيجي من image.php (كاش، ومن غير أي انتظار). لو مش متاحة لأي سبب،
+    // بنعرض صورة بديلة فيها اسم الجهاز — مفيش مربع مكسور ومفيش ريلود.
+    const ph = devicePhDataUri(d.model_name, d.brand);
     const shot = d.image
       ? `<span class="scr-dev-shot"><img class="scr-dev-img" src="${esc(d.image)}" alt="${esc(d.model_name)}" loading="lazy"
-             onerror="this.parentNode.classList.add('is-missing');this.parentNode.innerHTML='<i class=\\'fa-solid fa-mobile-screen\\'></i>';"></span>`
-      : `<span class="scr-dev-shot is-missing"><i class="fa-solid fa-mobile-screen"></i></span>`;
+             data-src="${esc(d.image)}" data-ph="${esc(ph)}" data-tries="0"
+             onerror="this.onerror=null;this.src=this.getAttribute('data-ph');"></span>`
+      : `<span class="scr-dev-shot"><img class="scr-dev-img" src="${esc(ph)}" alt="${esc(d.model_name)}"></span>`;
     const badge = glass
       ? `<span class="scr-dev-shelf"><i class="fa-solid fa-location-dot"></i> ${esc(glass.shelf || tr("بدون رف", "no shelf"))} · #${glass.glass_no}</span>`
       : `<span class="scr-dev-noshelf">${tr("لسه ملهاش مجموعة", "no group yet")}</span>`;
@@ -2660,6 +2679,37 @@
           </button>
         </figcaption>
       </figure>`;
+  }
+
+  /* الصور اللي طلعت بديلة (لسه بتتجهّز) بنجرّبها تاني في الخلفية — من غير أي ريلود */
+  /*
+   * بعد ما الصور تتنزّل على السيرفر (tools/prime_images.php) بنبدّلها بهدوء
+   * من غير أي إعادة تحميل للصفحة. لو لسه، بنعرض البديل (اسم الجهاز) وبنحاول تاني
+   * بعد شوية — مرتين بس، وبعد كده بنسيبها.
+   */
+  let devImgTimer = 0;
+  function watchDeviceImages(root) {
+    const box = root || document;
+    window.clearTimeout(devImgTimer);
+    devImgTimer = window.setTimeout(() => {
+      const pending = [...box.querySelectorAll("img.scr-dev-img[data-src]")]
+        .filter(img => Number(img.dataset.tries || 0) < 2);
+      if (!pending.length) return;
+      pending.slice(0, 40).forEach(img => {
+        const tries = Number(img.dataset.tries || 0) + 1;
+        img.dataset.tries = String(tries);
+        const url = img.dataset.src;
+        const probe = new Image();
+        probe.onload = () => {
+          img.onerror = null;
+          img.src = url + (url.includes("?") ? "&" : "?") + "v=" + tries;
+        };
+        probe.src = url + (url.includes("?") ? "&" : "?") + "probe=" + tries;
+      });
+      if (pending.length) {
+        watchDeviceImages(root);
+      }
+    }, 6000);
   }
 
   function paintBrandPager() {
@@ -2716,6 +2766,7 @@
       list.innerHTML = rows.map(d => deviceCard({
         id: d.id, brand: d.brand, model_name: d.label, image: d.image, glasses: []
       })).join("") || `<p class="scr-hint">${tr("مفيش جهاز بالاسم ده — جرّب جزء من الاسم", "Nothing by that name — try part of it")}</p>`;
+      watchDeviceImages(list);
       list.querySelectorAll("[data-dev-setglass]").forEach(btn => {
         btn.addEventListener("click", () => {
           const dev = rows.find(x => Number(x.id) === Number(btn.getAttribute("data-dev-setglass")));

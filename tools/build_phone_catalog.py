@@ -16,6 +16,7 @@ Usage: python3 tools/build_phone_catalog.py [--source ...] [--out ...]
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import re
 import unicodedata
@@ -70,43 +71,98 @@ def fix_parens(slug: str) -> str:
     return s.strip('-').lower()
 
 
+def image_matches_device(brand: str, name: str, slug: str) -> bool:
+    """اسم ملف الصورة لازم يمتّ للماركة والجهاز بصلة — الداتاسِت فيها صور غلط متبادلة.
+
+    القاعدة الأساسية: الصورة المؤكدة جاية مربوطة بصفحة الجهاز نفسه (page_key)،
+    فمش محتاجة تخمين. الفلتر ده بس بيمنع الحالات الشاذة (صورة جهاز تاني متبادلة).
+    """
+    b = re.sub(r'[^a-z0-9]', '', brand.lower())
+    n = re.sub(r'[^a-z0-9]', '', name.lower())
+    s = re.sub(r'[^a-z0-9]', '', slug.lower())
+    if not s:
+        return False
+    if b and s.startswith(b[:5]):
+        return True
+    # بعض الأجهزة القديمة اسم صورتها مختلف خالص (ssa100b.gif لـ Samsung A100) — بنقبلها
+    # لو الاسم فيها جزء من اسم الجهاز، أو لو الاسم مش تابع لماركة تانية معروفة
+    if n and len(n) >= 2 and n[:4] in s:
+        return True
+    other = ('apple', 'samsung', 'nokia', 'huawei', 'honor', 'vivo', 'oppo', 'xiaomi',
+             'motorola', 'sony', 'lenovo', 'realme', 'tecno', 'infinix', 'itel', 'asus',
+             'google', 'oneplus', 'lg', 'htc', 'zte', 'alcatel', 'blackberry', 'nvidia')
+    return not any(s.startswith(o) for o in other if o != b)
+
+
 def page_key(url: str) -> str:
     """هوية صفحة الجهاز على GSMArena — نفس الجزء اللي قبل رقم الصفحة."""
     m = re.search(r'gsmarena\.com/([^/]+?)-\d+\.php', url or '')
     return m.group(1).lower() if m else ''
 
 
-def real_image_names(known_dir: Path | None) -> tuple[dict[str, str], set[str]]:
-    """أسماء ملفات الصور الحقيقية من سكرابر GSMArena — أحسن من التخمين.
+IMG_RE = re.compile(r'/vv/bigpic/([^/"\s]+?)\.(jpg|jpeg|png|gif|webp)$', re.I)
+
+
+def real_image_names(dirs: list[Path] | None) -> dict[str, str]:
+    """اسم ملف صورة GSMArena الحقيقي لكل صفحة جهاز: {page_key: "file.ext"}.
 
     GSMArena بيسمّي الصورة باسم مختلف عن صفحة الجهاز (apple_iphone_7 → apple-iphone-7r4.jpg)،
-    فبناخد الاسم الحقيقي من أي داتاسِت فيه الصور نفسها، مربوط بصفحة الجهاز نفسها.
+    وبعض الأجهزة القديمة صورتها .gif — فبناخد الاسم الحقيقي من أي داتاسِت فيه الصور نفسها.
     """
     out: dict[str, str] = {}
-    if known_dir is None or not known_dir.is_dir():
-        return out, set()
-    for f in known_dir.glob('*/*.json'):
-        if f.name == 'index.json':
+    for root in (dirs or []):
+        if not root.exists():
             continue
-        try:
-            d = json.loads(f.read_text(encoding='utf-8'))
-        except Exception:
-            continue
-        big = [u for u in (d.get('images') or []) if '/vv/bigpic/' in u]
-        if not big:
-            continue
-        m = re.search(r'/vv/bigpic/([^/]+?)\.jpg$', big[0])
-        if not m:
-            continue
-        key = page_key(str(d.get('url') or ''))
-        if key:
-            out[key] = m.group(1)
-    names = set(out.values())
-    return out, names
+        for f in root.glob('**/*.json'):
+            if f.name in ('index.json',):
+                continue
+            try:
+                d = json.loads(f.read_text(encoding='utf-8', errors='ignore'))
+            except Exception:
+                continue
+            items = d if isinstance(d, list) else [d]
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                key = page_key(str(item.get('url') or item.get('gsmarena_link') or ''))
+                if not key:
+                    continue
+                cands = []
+                if isinstance(item.get('image'), str):
+                    cands.append(item['image'])
+                cands += [u for u in (item.get('images') or []) if isinstance(u, str)]
+                if isinstance(item.get('img_link'), str):
+                    cands.append(item['img_link'])
+                for u in cands:
+                    m = IMG_RE.search(str(u))
+                    if m:
+                        out.setdefault(key, f'{m.group(1)}.{m.group(2).lower()}')
+                        break
+        for f in root.glob('**/*.csv'):
+            try:
+                rows = list(csv.DictReader(open(f, encoding='utf-8', errors='ignore')))
+            except Exception:
+                continue
+            for r in rows:
+                link = str(r.get('gsmarena_link') or r.get('url') or r.get('URL') or '')
+                img = str(r.get('img_link') or r.get('image') or r.get('Model Image') or '')
+                m = IMG_RE.search(img)
+                if not m:
+                    continue
+                key = page_key(link)
+                if key:
+                    out.setdefault(key, f'{m.group(1)}.{m.group(2).lower()}')
+                    continue
+                # مفيش رابط صفحة: بنربط باسم الماركة + الموديل
+                brand = str(r.get('brand') or '').strip().lower()
+                name = str(r.get('title') or r.get('model_name') or r.get('Model Name') or '')
+                name = clean_name(brand.title(), name) if brand else name.strip()
+                if brand and name:
+                    out.setdefault(f'name:{brand}|{name.lower()}', f'{m.group(1)}.{m.group(2).lower()}')
+    return out
 
 
-def build(source: Path, known: dict[tuple[str, str], str] | None = None,
-          real_keys: set[str] | None = None) -> dict:
+def build(source: Path, known: dict[str, str] | None = None) -> dict:
     rows = json.loads(source.read_text(encoding='utf-8'))
     wanted = {b.lower(): b for b in BRANDS}
     out: dict[str, dict[str, dict]] = {b: {} for b in BRANDS}
@@ -122,16 +178,25 @@ def build(source: Path, known: dict[tuple[str, str], str] | None = None,
         if not clean:
             continue
         real = (known or {}).get(page_key(row.get('url', '')), '')
-        real = fix_parens(real) if real else ''
+        if not real:
+            real = (known or {}).get(f'name:{brand.lower()}|{name.lower()}', '')
+        if real and not image_matches_device(brand, name, real):
+            real = ''
         exact = bool(real)
-        # مش مؤكد؟ بنجرّب الصيغة الحديثة (بالشرطة) والقديمة (بالشرطة السفلية) في image.php
-        final = real or clean
+        ext = 'jpg'
+        if exact:
+            stem, _dot, real_ext = real.rpartition('.')
+            final = stem
+            ext = real_ext or 'jpg'
+        else:
+            final = clean
         out[brand].setdefault(name, {
-            'img': f'https://fdn2.gsmarena.com/vv/bigpic/{final}.jpg',
+            'img': f'https://fdn2.gsmarena.com/vv/bigpic/{final}.{ext}',
             'slug': final,
-            # الاسم الأصلي على GSMArena (بشرطة سفلية أو أقواس) — بنجرّبه لو الأول مافتحش
+            'ext': ext,
+            # الاسم المؤكد من المصدر — ده اللي بيتجرّب الأول في image.php
+            **({'real': real} if exact else {}),
             'alt': slug,
-            **({'exact': True} if exact else {}),
         })
     return {b: dict(sorted(out[b].items(), key=lambda kv: kv[0].lower())) for b in BRANDS}
 
@@ -140,15 +205,16 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument('--source', default='/tmp/gsm_arena-main/discovered_devices.json')
     ap.add_argument('--out', default=str(ROOT / 'database' / 'names' / 'phone_catalog.json'))
-    ap.add_argument('--known', default='/tmp/sk/gsmarena-scraper-main/data',
-                    help='فولدر فيه JSON لكل جهاز (فيه اسم صورة GSMArena الحقيقي)')
+    ap.add_argument('--known', default='/tmp/img_sources',
+                    help='فولدرات فيها بيانات GSMArena بأسماء الصور الحقيقية (مفصولة بفاصلة)')
     args = ap.parse_args()
-    known, real_keys = real_image_names(Path(args.known)) if args.known else ({}, set())
-    print(f'أسماء صور حقيقية: {len(known)} صفحة · {len(real_keys)} اسم ملف')
-    data = build(Path(args.source), known, real_keys)
+    roots = [Path(p.strip()) for p in str(args.known).split(',') if p.strip()]
+    known = real_image_names(roots)
+    print(f'أسماء صور حقيقية: {len(known)} صفحة')
+    data = build(Path(args.source), known)
     Path(args.out).write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
     total = sum(len(v) for v in data.values())
-    exact = sum(1 for v in data.values() for i in v.values() if i.get('exact'))
+    exact = sum(1 for v in data.values() for i in v.values() if i.get('real'))
     print(f'{args.out}: {total} موديل · صور مؤكدة: {exact} ({exact * 100 // max(1, total)}%)')
     for b in BRANDS:
         print(f'  {b:10s} {len(data[b])}')

@@ -1,45 +1,81 @@
 <?php
 /**
- * صور الأجهزة: بتيجي من على السيرفر بتاعنا مش من لينك خارجي مباشر.
+ * صور الأجهزة — نقطة واحدة بتيخدم كل الكروت.
  *
- *   image.php?slug=samsung-galaxy-a15
- *   image.php?slug=samsung-galaxy-a15&alt=samsung_galaxy_a15&b=Samsung&m=Galaxy A15
+ *   image.php?slug=samsung-galaxy-a15&real=samsung-galaxy-a15.jpg&b=Samsung&m=Galaxy A15
+ *   image.php?ph=1&b=Samsung&m=Galaxy A15      ← الكارت البديل اللي فيه اسم الجهاز
  *
- * ليه؟ GSMArena بتمنع إن الصورة تتحمّل من موقع تاني (hotlink)، فاللينك المباشر
- * بيطلع مربع مكسور. هنا السيرفر بيجيب الصورة مرة واحدة، يخزّنها في
- * uploads/devices/ ويبعتها من نفس الدومين — فبتشتغل وبتتخزن في كاش المتصفح.
+ * الترتيب:
+ *   ١) الصورة متخزّنة عندنا في uploads/devices (أسرع حاجة، كاش شهر) → بنبعتها.
+ *   ٢) مش متخزّنة → بنحوّل المتصفح على لينك الصورة الأصلي على GSMArena (302).
+ *      التحويل ده فوري: مفيش أي تحميل على السيرفر، فالصفحة مش بتستنّى ومفيش ريلود.
+ *   ٣) لو حتى ده فشل (الصورة مش موجودة) → الكارت بيطلب ?ph=1 وبياخد صورة
+ *      مكتوب عليها اسم الجهاز. يعني مفيش مربع مكسور أبدًا.
  *
- * ولو الصورة مش موجودة على المصدر، بيرجّع صورة بديلة فيها اسم الجهاز —
- * يعني مفيش كارت فاضي أبدًا.
+ * التخزين المحلي بيحصل في الخلفية (tools/prime_images.php) — مش هنا.
  */
 declare(strict_types=1);
 
 require_once __DIR__ . '/config/config.php';
 require_once __DIR__ . '/includes/device_images.php';
+appSessionOpenReadOnly();
 
-$slug  = (string)($_GET['slug'] ?? '');
-$alt   = (string)($_GET['alt'] ?? '');
-$brand = (string)($_GET['b'] ?? '');
-$model = (string)($_GET['m'] ?? '');
+$brand = trim((string)($_GET['b'] ?? ''));
+$model = trim((string)($_GET['m'] ?? ''));
 
-$resolved = deviceImageResolve($slug, $alt);
+// ٣) الصورة البديلة (اسم الجهاز) — سريعة وبدون أي اتصال شبكي
+if (!empty($_GET['ph'])) {
+    header('Content-Type: image/svg+xml; charset=utf-8');
+    header('Cache-Control: public, max-age=604800');
+    echo deviceImagePlaceholderSvg($brand, $model !== '' ? $model : trim((string)($_GET['slug'] ?? '')));
+    exit;
+}
 
-if ($resolved['path'] !== null) {
-    $mtime = (int)@filemtime($resolved['path']);
-    $etag  = '"' . $resolved['slug'] . '-' . $mtime . '"';
+$slug = deviceImageSafeSlug((string)($_GET['slug'] ?? ''));
+$real = deviceImageSafeSlug((string)($_GET['real'] ?? ''));
+$alt  = deviceImageSafeSlug((string)($_GET['alt'] ?? ''));
+
+// ١) متخزّنة عندنا؟
+$file = null;
+foreach (array_unique(array_filter([$slug, $real, $alt, deviceImageSafeSlug(deviceImageSlugFromCatalog($slug))])) as $trySlug) {
+    $file = deviceImageLocalPath($trySlug);
+    if ($file !== null) {
+        $slug = $trySlug;
+        break;
+    }
+}
+
+if ($file !== null) {
+    $mtime = (int)@filemtime($file);
+    $etag  = '"' . $slug . '-' . $mtime . '"';
+    header('Cache-Control: public, max-age=2592000');
+    header('ETag: ' . $etag);
     if (trim((string)($_SERVER['HTTP_IF_NONE_MATCH'] ?? '')) === $etag) {
         http_response_code(304);
         exit;
     }
-    header('Content-Type: image/jpeg');
-    header('Content-Length: ' . (string)@filesize($resolved['path']));
-    header('Cache-Control: public, max-age=2592000');
-    header('ETag: ' . $etag);
-    readfile($resolved['path']);
+    header('Content-Type: ' . deviceImageMime($file));
+    header('Content-Length: ' . (string)@filesize($file));
+    readfile($file);
     exit;
 }
 
-// مفيش صورة من المصدر → صورة بديلة فيها اسم الجهاز (ومعاها كاش قصير عشان نعيد المحاولة بعدين)
+// ٢) تحويل فوري على المصدر (المتصفح هو اللي بيحمّلها — السيرفر مش بيعمل حاجة)
+$target = '';
+if ($real !== '') {
+    $target = deviceImageSourceUrl($real);
+} elseif ($slug !== '') {
+    $viaCatalog = deviceImageSlugFromCatalog($slug);
+    $target = deviceImageSourceUrl($viaCatalog !== '' ? $viaCatalog : $slug);
+}
+
+if ($target !== '') {
+    header('Cache-Control: public, max-age=3600');
+    header('Location: ' . $target, true, 302);
+    exit;
+}
+
+// مفيش أي اسم صورة → البديل
 header('Content-Type: image/svg+xml; charset=utf-8');
-header('Cache-Control: public, max-age=86400');
+header('Cache-Control: public, max-age=604800');
 echo deviceImagePlaceholderSvg($brand, $model !== '' ? $model : $slug);
