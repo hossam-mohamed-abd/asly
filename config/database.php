@@ -3,6 +3,91 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/config.php';
 
+/**
+ * مسح جهاز من الداتابيز نهائيًا: الجهاز + رقم زجاجته (لو مفيش جهاز تاني عليه)
+ * + كل الروابط بتاعته (رفوف، توافقات، حجوزات). وبيتسجّل إنه اتمسح في settings
+ * عشان كتالوج الأسماء ما يرجّعهوش تاني لا من الملف ولا من نسخة الـ SQL.
+ *
+ * @return array{brand:string,model_name:string,glasses:int[]}|null
+ */
+function purgeDeviceModel(PDO $pdo, int $id): ?array
+{
+    $st = $pdo->prepare('SELECT * FROM device_models WHERE id = ? LIMIT 1');
+    $st->execute([$id]);
+    $dev = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$dev) {
+        return null;
+    }
+
+    // أرقام الزجاج اللي الجهاز ده كان عليها
+    $glasses = [];
+    try {
+        $g = $pdo->prepare('SELECT glass_no FROM device_glass_map WHERE device_id = ?');
+        $g->execute([$id]);
+        $glasses = array_map('intval', $g->fetchAll(PDO::FETCH_COLUMN));
+    } catch (Throwable $e) {
+        $glasses = [];
+    }
+
+    foreach ([
+        'DELETE FROM device_glass_map WHERE device_id = ?',
+        'DELETE FROM screen_compatibility WHERE model_id = ?',
+        'DELETE FROM screen_reservations WHERE model_id = ?',
+        'DELETE FROM device_models WHERE id = ?',
+    ] as $sql) {
+        try {
+            $pdo->prepare($sql)->execute([$id]);
+        } catch (Throwable $e) {
+            // جدول مش موجود في النسخة دي — بنكمّل
+        }
+    }
+
+    // رقم الزجاجة: بيتشال لو مبقى عليه ولا جهاز
+    $removedGlasses = [];
+    foreach ($glasses as $no) {
+        try {
+            $c = $pdo->prepare('SELECT COUNT(*) FROM device_glass_map WHERE glass_no = ?');
+            $c->execute([$no]);
+            if ((int)$c->fetchColumn() > 0) {
+                continue;
+            }
+            $pdo->prepare('DELETE FROM screen_glass_links WHERE glass_no = ?')->execute([$no]);
+            $pdo->prepare('DELETE FROM screen_glasses WHERE glass_no = ?')->execute([$no]);
+            $removedGlasses[] = $no;
+        } catch (Throwable $e) {
+            // الرقم هيفضل موجود من غير أجهزة
+        }
+    }
+
+    // علامة المسح: الكتالوج مش هيزرع الاسم ده تاني
+    $key = 'device_purged:' . mb_strtolower(trim((string)$dev['brand']) . '|' . trim((string)$dev['model_name']), 'UTF-8');
+    try {
+        $del = $pdo->prepare('DELETE FROM settings WHERE setting_key = ?');
+        $del->execute([$key]);
+        $pdo->prepare('INSERT INTO settings (setting_key, setting_value) VALUES (?, ?)')
+            ->execute([$key, date('c')]);
+        if (class_exists('Database', false)) {
+            Database::forgetPurgedCache();
+        }
+    } catch (Throwable $e) {
+        // مفيش settings: المسح اتعمل، بس الكتالوج ممكن يرجّعه
+    }
+
+    // الصورة المخزّنة بتتشال معاه
+    try {
+        if (function_exists('deviceImageLocalPath') && !empty($dev['image_slug'])) {
+            $f = deviceImageLocalPath((string)$dev['image_slug']);
+            if ($f !== null && is_file($f)) {
+                @unlink($f);
+            }
+        }
+    } catch (Throwable $e) {
+        // مش مشكلة
+    }
+
+    return ['brand' => (string)$dev['brand'], 'model_name' => (string)$dev['model_name'], 'glasses' => $removedGlasses];
+}
+
 class Database
 {
     private static ?PDO $pdo = null;
@@ -772,6 +857,79 @@ class Database
         }
     }
 
+    /**
+     * الأجهزة اللي الأدمن مسحها نهائيًا من اللوحة.
+     * المفتاح بيتخزن في settings بالشكل `device_purged:<brand>|<model>`،
+     * فالكتالوج ما يرجّعهاش تاني لا من ملف الأسماء ولا من نسخة الـ SQL.
+     *
+     * @return array<string,string>
+     */
+    /** @var array<int,array<string,string>> كاش لكل اتصال — بيتفضّى أول ما يتغيّر أي مسح */
+    private static array $purgedCache = [];
+
+    public static function purgedDevices(PDO $pdo): array
+    {
+        $k = spl_object_id($pdo);
+        if (isset(self::$purgedCache[$k])) {
+            return self::$purgedCache[$k];
+        }
+        $out = [];
+        try {
+            foreach ($pdo->query("SELECT setting_key FROM settings WHERE setting_key LIKE 'device_purged:%'")->fetchAll(PDO::FETCH_COLUMN) as $key) {
+                $out[substr((string)$key, strlen('device_purged:'))] = '1';
+            }
+        } catch (Throwable $e) {
+            $out = []; // مفيش جدول settings
+        }
+        return self::$purgedCache[$k] = $out;
+    }
+
+    /** بعد أي مسح/إرجاع: الكاش لازم يتقرأ من الداتابيز تاني */
+    public static function forgetPurgedCache(): void
+    {
+        self::$purgedCache = [];
+    }
+
+    /** هل الجهاز ده اتمسح نهائيًا؟ */
+    public static function isDevicePurged(PDO $pdo, string $brand, string $model): bool
+    {
+        $key = mb_strtolower(trim($brand) . '|' . trim($model), 'UTF-8');
+        return isset(self::purgedDevices($pdo)[$key]);
+    }
+
+    /**
+     * تنفيذ علامات المسح: أي جهاز الأدمن قال «امسحه» بيتشال هو وكل روابطه،
+     * حتى لو رجع تاني من ملف الأسماء أو من نسخة الـ SQL.
+     */
+    public static function purgeDeletedDevices(PDO $pdo): int
+    {
+        self::forgetPurgedCache();
+        $purged = self::purgedDevices($pdo);
+        if (empty($purged)) {
+            return 0;
+        }
+        $removed = 0;
+        foreach (array_keys($purged) as $key) {
+            $pos = strpos($key, '|');
+            if ($pos === false) {
+                continue;
+            }
+            $brand = substr($key, 0, $pos);
+            $model = substr($key, $pos + 1);
+            try {
+                $st = $pdo->prepare('SELECT id FROM device_models WHERE LOWER(brand) = ? AND LOWER(model_name) = ?');
+                $st->execute([$brand, $model]);
+                foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $id) {
+                    purgeDeviceModel($pdo, (int)$id);
+                    $removed++;
+                }
+            } catch (Throwable $e) {
+                // جدول مش موجود أو سطر مش سليم — بنكمّل الباقي
+            }
+        }
+        return $removed;
+    }
+
     private static function markCatalogSeeded(PDO $pdo): void
     {
         try {
@@ -813,9 +971,19 @@ class Database
         $sqlite = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite';
         $lines = @file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
         $batch = [];
-        $flush = function (array $batch) use ($pdo, $sqlite): void {
+        $purged = self::purgedDevices($pdo);
+        $flush = function (array $batch) use ($pdo, $sqlite, $purged): void {
             if (empty($batch)) {
                 return;
+            }
+            if (!empty($purged)) {
+                $batch = array_values(array_filter($batch, function (array $pair) use ($purged): bool {
+                    $key = mb_strtolower(trim($pair[0]) . '|' . trim($pair[1]), 'UTF-8');
+                    return !isset($purged[$key]);
+                }));
+                if (empty($batch)) {
+                    return;
+                }
             }
             $values = implode(',', array_fill(0, count($batch), '(?,?,?)'));
             $lead = $sqlite ? 'INSERT OR IGNORE' : 'INSERT IGNORE';
@@ -951,6 +1119,8 @@ class Database
         } catch (Throwable $e) {
             // الماركر تحسين بس
         }
+        // لو الكتالوج رجّع جهاز الأدمن مسحه، بيتشال تاني على طول
+        self::purgeDeletedDevices($pdo);
     }
 
     /** يقرأ ملف البيانات ويشغل جمل الكتالوج بس (منتجات/اسكرينات/موديلات/توافقات) */
@@ -1020,6 +1190,8 @@ class Database
                 }
             }
         }
+        // آخر خطوة: الأجهزة اللي الأدمن مسحها متفضلش موجودة حتى لو كانت جوه النسخة
+        self::purgeDeletedDevices($pdo);
     }
 
     public static function importMysqlDump(PDO $pdo): void

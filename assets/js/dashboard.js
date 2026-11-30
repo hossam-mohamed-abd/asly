@@ -2632,6 +2632,12 @@
           if (dev) linkDeviceToGlass(dev);
         });
       });
+      list.querySelectorAll("[data-dev-del]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const dev = BRW.devices.find(x => Number(x.id) === Number(btn.getAttribute("data-dev-del")));
+          deleteDeviceForever(dev || { id: Number(btn.getAttribute("data-dev-del")) });
+        });
+      });
       paintBrandPager();
     } catch (err) {
       list.innerHTML = `<p class="scr-hint">${esc(err.message)}</p>`;
@@ -2674,9 +2680,14 @@
         <figcaption>
           <strong>${esc(d.model_name)}</strong>
           ${badge}
-          <button type="button" class="btn btn-ghost btn-sm" data-dev-setglass="${d.id}">
-            <i class="fa-solid fa-link"></i> ${tr("اربطه", "Link")}
-          </button>
+          <span class="scr-dev-actions">
+            <button type="button" class="btn btn-ghost btn-sm" data-dev-setglass="${d.id}">
+              <i class="fa-solid fa-link"></i> ${tr("اربطه", "Link")}
+            </button>
+            <button type="button" class="scr-dev-del" data-dev-del="${d.id}" title="${tr("امسح الجهاز نهائيًا", "Delete device permanently")}">
+              <i class="fa-solid fa-xmark"></i>
+            </button>
+          </span>
         </figcaption>
       </figure>`;
   }
@@ -2773,8 +2784,54 @@
           if (dev) linkDeviceToGlass({ id: dev.id, label: dev.label, brand: dev.brand, glass_numbers: [] });
         });
       });
+      list.querySelectorAll("[data-dev-del]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const dev = rows.find(x => Number(x.id) === Number(btn.getAttribute("data-dev-del")));
+          deleteDeviceForever(dev ? { id: dev.id, brand: dev.brand, model_name: dev.label } : { id: Number(btn.getAttribute("data-dev-del")) });
+        });
+      });
     } catch (err) {
       list.innerHTML = `<p class="scr-hint">${esc(err.message)}</p>`;
+    }
+  }
+
+  /**
+   * مسح جهاز نهائيًا: بنسأل الأول «متأكد؟» (مع اسم الجهاز)، ولو قال آه
+   * بنمسحه من الداتابيز بكل حاجة بتاعته — والكارت بيختفي من غير ريلود.
+   */
+  async function deleteDeviceForever(dev) {
+    const id = Number(dev && dev.id);
+    if (!id) return;
+    const name = [dev.brand, dev.model_name].filter(Boolean).join(" ") || tr("الجهاز", "device");
+    if (!confirm(tr(`متأكد إنك تمسح «${name}» نهائيًا من الداتابيز؟\nهيتشال هو ورقم زجاجته وكل الروابط بتاعته، ومش هيرجع تاني.`,
+                    `Permanently delete "${name}" from the database?\nIts glass number and all links go with it, and it will not come back.`))) {
+      return;
+    }
+    try {
+      const res = await apiFetch(`api/screens.php?action=delete_device`, {
+        method: "POST",
+        json: { id: id, confirm: "1" }
+      });
+      // نشيل الكارت من الشاشة على طول
+      document.querySelectorAll(`[data-dev-del="${id}"]`).forEach(b => b.closest(".scr-dev-card")?.remove());
+      BRW.devices = (BRW.devices || []).filter(x => Number(x.id) !== id);
+      if (typeof BRW.total === "number" && BRW.total > 0) BRW.total -= 1;
+      const head = document.getElementById("scrBrandHead");
+      if (head) {
+        const strong = head.querySelector("strong");
+        const label = strong ? strong.innerHTML : esc(BRW.brand || "");
+        head.innerHTML = `<strong>${label}</strong><span>${BRW.total} ${tr("جهاز", "devices")} · ${tr("صفحة", "page")} ${BRW.page}/${BRW.pages}</span>`;
+      }
+      showToast(res.message || tr("اتمسح نهائيًا", "Deleted for good"));
+      if (!document.querySelector("#scrBrandDevices .scr-dev-card")) {
+        // الصفحة بقت فاضية → نرجع صفحة لورا أو نعيد تحميل
+        if (BRW.page > 1) loadBrandDevices(BRW.page - 1);
+        else loadBrandDevices(1);
+      }
+      // ماركة بقت فاضية؟ نحدّث الشريط برضه
+      loadBrandList().catch(() => {});
+    } catch (err) {
+      showToast(err.message, true);
     }
   }
 

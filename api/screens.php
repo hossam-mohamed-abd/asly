@@ -15,7 +15,7 @@ $GLOBALS['ASLY_IS_ADMIN'] = $isAdmin;
 $GLOBALS['ASLY_PDO'] = $pdo;
 $writeActions = ['save', 'adjust', 'delete', 'move', 'save_model', 'save_type', 'delete_type', 'link_devices', 'unlink_device', 'save_size', 'add_existing_size', 'delete_size',
     'save_glass', 'delete_glass', 'assign_glass', 'unassign_glass', 'link_glass_screen',
-    'set_qty', 'set_shelf', 'rename_glass', 'merge_glass'];
+    'set_qty', 'set_shelf', 'rename_glass', 'merge_glass', 'delete_device'];
 if (in_array($action, $writeActions, true)) {
     requireAdminApi();
 }
@@ -2531,6 +2531,46 @@ if ($action === 'save_glass') {
 }
 
 /** remove a number (the phones stay, the number just stops being used) */
+/**
+ * حذف جهاز نهائيًا من الداتابيز (بالزرار ❌ على الكارت).
+ * لازم نبعت confirm=1 بعد ما المستخدم يوافق، وإلا بنرجّع بيانات الجهاز بس
+ * عشان الواجهة تسأل «متأكد؟».
+ */
+if ($action === 'delete_device') {
+    $id = (int)($input['id'] ?? 0);
+    if ($id <= 0) {
+        jsonResponse(['ok' => false, 'error' => $en ? 'Device id is required.' : 'معرف الجهاز مطلوب.'], 400);
+    }
+    $st = $pdo->prepare('SELECT id, brand, model_name FROM device_models WHERE id = ? LIMIT 1');
+    $st->execute([$id]);
+    $dev = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$dev) {
+        jsonResponse(['ok' => false, 'error' => $en ? 'Device not found — already deleted.' : 'الجهاز مش موجود — يبدو إنه اتمسح خلاص.'], 404);
+    }
+    if ((string)($input['confirm'] ?? '') !== '1') {
+        jsonResponse([
+            'ok' => true,
+            'need_confirm' => true,
+            'device' => ['id' => (int)$dev['id'], 'brand' => (string)$dev['brand'], 'model_name' => (string)$dev['model_name']],
+            'message' => $en
+                ? 'Delete ' . $dev['brand'] . ' ' . $dev['model_name'] . ' permanently? Its glass number and all links go with it.'
+                : 'متأكد إنك تمسح ' . $dev['brand'] . ' ' . $dev['model_name'] . ' نهائيًا؟ رقم زجاجته وكل الروابط بتاعته هتتشال معاه.',
+        ]);
+    }
+    $gone = purgeDeviceModel($pdo, $id);
+    jsonResponse([
+        'ok' => true,
+        'deleted' => true,
+        'id' => $id,
+        'brand' => $gone['brand'] ?? '',
+        'model_name' => $gone['model_name'] ?? '',
+        'glasses_removed' => $gone['glasses'] ?? [],
+        'message' => $en
+            ? 'Deleted for good: ' . ($gone['brand'] ?? '') . ' ' . ($gone['model_name'] ?? '')
+            : 'اتمسح نهائيًا: ' . ($gone['brand'] ?? '') . ' ' . ($gone['model_name'] ?? ''),
+    ]);
+}
+
 if ($action === 'delete_glass') {
     $no = (int)($input['glass_no'] ?? 0);
     // the number stops being used: its phones and protectors go with it (no zombie rows)
