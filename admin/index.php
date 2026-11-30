@@ -40,6 +40,13 @@ if ($isAdmin) {
     }
 }
 
+$screenBrands = [];
+try {
+    $screenBrands = $pdo->query("SELECT DISTINCT brand FROM device_models WHERE is_active = 1 ORDER BY brand ASC")->fetchAll(PDO::FETCH_COLUMN) ?: [];
+} catch (Throwable $e) {
+    $screenBrands = [];
+}
+
 $storeNameAr = $settings['store_name_ar'] ?: 'أصلي تك ستور';
 $storeNameEn = $settings['store_name_en'] ?: 'ASLY TECH STORE';
 $displayStore = $en ? $storeNameEn : $storeNameAr;
@@ -122,6 +129,11 @@ $jsConfig = [
           <span class="side-btn-left"><i class="fa-solid fa-circle-plus"></i> <?= $en ? 'Add Product (Scan / QR)' : 'إضافة منتج (اسكان / QR)' ?></span>
         </button>
 
+        <button type="button" class="side-btn" data-tab="screens">
+          <span class="side-btn-left"><i class="fa-solid fa-mobile-screen"></i> <?= $en ? 'Screen Protectors' : 'الاسكرينات' ?></span>
+          <span id="scrNavBadge" class="badge-alert" style="display:none;">0</span>
+        </button>
+
         <button type="button" class="side-btn" data-tab="inventory">
           <span class="side-btn-left"><i class="fa-solid fa-boxes-stacked"></i> <?= $en ? 'Inventory Catalog' : 'المخزون والمنتجات' ?></span>
           <?php if ($lowStockCount > 0): ?>
@@ -164,6 +176,13 @@ $jsConfig = [
           <span id="maintNavBadge" class="badge-alert" style="display:<?= $unreadMaintNotes > 0 ? 'inline-block' : 'none' ?>;">
             <?= $unreadMaintNotes ?> <?= $en ? 'new' : 'جديد' ?>
           </span>
+        </button>
+
+        <div class="nav-section-label"><?= $en ? 'Screen Protectors' : 'الاسكرينات' ?></div>
+
+        <button type="button" class="side-btn" data-tab="screens">
+          <span class="side-btn-left"><i class="fa-solid fa-mobile-screen"></i> <?= $en ? 'Find a Screen Protector' : 'دوّر على اسكرينة' ?></span>
+          <span id="scrNavBadgeStaff" class="badge-alert" style="display:none;">0</span>
         </button>
       <?php endif; ?>
     </nav>
@@ -394,6 +413,7 @@ $jsConfig = [
                 <option value="mobiles"><?= $en ? 'Smartphones' : 'هواتف' ?></option>
                 <option value="accessories"><?= $en ? 'Accessories' : 'إكسسوارات' ?></option>
                 <option value="wearables"><?= $en ? 'Wearables' : 'ساعات ذكية' ?></option>
+                <option value="screens"><?= $en ? 'Screen Protectors' : 'اسكرينات' ?></option>
               </select>
             </div>
 
@@ -538,7 +558,24 @@ $jsConfig = [
                 <input type="hidden" name="show_on_landing" id="prodShowLanding" value="0">
                 <input type="hidden" name="is_featured" id="prodFeatured" value="0">
 
+                <input type="hidden" name="quality" id="prodQuality" value="">
+                <input type="hidden" name="shelf_code" id="prodShelf" value="">
+                <input type="hidden" name="drawer_label" id="prodDrawer" value="">
+                <input type="hidden" name="model_ids" id="prodModelIds" value="">
+
                 <div class="add-substage" id="addStagePrice">
+                  <div class="prod-kind" id="prodKindRow">
+                    <button type="button" class="prod-kind-btn is-active" data-kind="product"><i class="fa-solid fa-box"></i> <?= $en ? 'Product' : 'منتج' ?></button>
+                    <button type="button" class="prod-kind-btn" data-kind="screen"><i class="fa-solid fa-mobile-screen"></i> <?= $en ? 'Screen protector' : 'اسكرينة' ?></button>
+                  </div>
+
+                  <div class="scr-models-block" id="prodScreenBlock" style="display:none;">
+                    <label><?= $en ? 'Fits these devices' : 'تركب على الأجهزة دي' ?></label>
+                    <div class="scr-chips" id="prodModelChips"></div>
+                    <input type="text" id="prodModelSearch" class="form-control" autocomplete="off" placeholder="<?= $en ? 'Search a device to add…' : 'ابحث عن جهاز لإضافته…' ?>">
+                    <div class="scr-model-results" id="prodModelResults"></div>
+                  </div>
+
                   <div class="form-group">
                     <label for="prodName"><?= $en ? 'Product name' : 'اسم المنتج' ?></label>
                     <input type="text" name="name" id="prodName" class="form-control" placeholder="<?= $en ? 'Dell XPS 15' : 'لابتوب ديل XPS 15' ?>" autocomplete="off">
@@ -558,6 +595,17 @@ $jsConfig = [
                   <div class="form-group">
                     <label for="prodQuantity"><?= $en ? 'Quantity' : 'الكمية' ?></label>
                     <input type="number" inputmode="numeric" min="0" name="quantity" id="prodQuantity" class="form-control" value="1">
+                  </div>
+
+                  <div class="scr-two" id="prodPlaceRow" style="display:none;">
+                    <div class="form-group">
+                      <label for="prodShelfSelect"><?= $en ? 'Shelf' : 'الرف' ?></label>
+                      <select id="prodShelfSelect" class="form-control"></select>
+                    </div>
+                    <div class="form-group">
+                      <label for="prodDrawerInput"><?= $en ? 'Drawer' : 'الدرج' ?></label>
+                      <input type="text" id="prodDrawerInput" class="form-control" placeholder="<?= $en ? 'Drawer 3' : 'درج 3' ?>">
+                    </div>
                   </div>
                   <div id="liveProfitHint" class="add-profit-hint"></div>
                   <button type="button" class="btn btn-teal add-big-btn" id="btnToPhotoStep"><?= $en ? 'Next: Photo' : 'التالي: الصورة' ?> <i class="fa-solid fa-arrow-left"></i></button>
@@ -626,7 +674,72 @@ $jsConfig = [
 
         </div>
       </section>
+      <?php endif; ?>
 
+      <section class="tab-panel" id="tab-screens">
+        <div class="screens-wrap scr-simple">
+
+          <!-- الأجهزة بس: الماركات في تاب صغير جمب البحث، وبحث، وصفحات -->
+          <div class="scr-block">
+            <div class="scr-block-head">
+              <h3><i class="fa-solid fa-mobile-screen"></i> <?= $en ? 'Devices — every brand, every name, with its photo' : 'الأجهزة — كل الماركات وكل أسمائها وصورها' ?></h3>
+              <span class="scr-hint" id="scrDevCount"></span>
+            </div>
+
+            <div class="scr-search-row scr-search-row--brands">
+              <div class="scr-brand-picker" id="scrBrandPicker">
+                <button type="button" class="scr-brand-toggle" id="scrBrandToggle" aria-haspopup="listbox" aria-expanded="false">
+                  <i class="fa-solid fa-tags"></i>
+                  <span id="scrBrandToggleLabel"><?= $en ? 'Brands' : 'الماركات' ?></span>
+                  <i class="fa-solid fa-chevron-down scr-brand-caret"></i>
+                </button>
+                <div class="scr-brand-menu" id="scrBrandMenu" role="listbox"></div>
+              </div>
+              <div class="scr-search-field">
+                <i class="fa-solid fa-magnifying-glass"></i>
+                <input type="text" id="scrDeviceSearch" autocomplete="off" placeholder="<?= $en ? 'Search any device — A15, Pova 7, Xperia 1, iPhone 16…' : 'ابحث عن أي جهاز — A15، Pova 7، Xperia 1، iPhone 16…' ?>">
+                <button type="button" id="btnDeviceSearchClear"><i class="fa-solid fa-xmark"></i></button>
+              </div>
+            </div>
+
+            <!-- ٢-أ · الدرج وعدد الاسكرينات: مكان واحد بس، فوق -->
+            <div class="scr-drawerbar" id="scrDrawerBar">
+              <div class="scr-drawerbar-head">
+                <strong><i class="fa-solid fa-box-open"></i> <?= $en ? 'Drawer & screens' : 'الدرج وعدد الاسكرينات' ?></strong>
+                <span class="scr-hint"><?= $en ? 'One place only: every phone with the same drawer becomes one group below, and the drawer + count show once for the whole group.' : 'مكان واحد بس: كل الهواتف اللي في نفس الدرج بتتحوّل لمجموعة واحدة تحت، والدرج والعدد بيبانوا مرة واحدة للمجموعة كلها.' ?></span>
+              </div>
+              <div class="scr-drawerbar-body">
+                <div class="scr-drawerbar-pick" id="scrDrawerPick"></div>
+                <input type="text" id="scrDrawerName" class="form-control" placeholder="<?= $en ? 'Drawer — e.g. 4 / A-2' : 'الدرج — مثال: ٤ / أ-٢' ?>">
+                <input type="number" id="scrDrawerQty" class="form-control" min="0" inputmode="numeric" placeholder="<?= $en ? 'Screens count' : 'عدد الاسكرينات' ?>">
+                <button type="button" class="btn btn-teal" id="scrDrawerSave"><i class="fa-solid fa-floppy-disk"></i> <?= $en ? 'Save' : 'حفظ' ?></button>
+              </div>
+              <p class="scr-hint" id="scrDrawerMsg"><?= $en ? 'Pick a phone from the cards below with 📦, then type the drawer and the count.' : 'اختار جهاز من الكروت اللي تحت بزرار 📦، بعدين اكتب الدرج والعدد.' ?></p>
+            </div>
+
+            <div class="scr-brand-head" id="scrBrandHead"></div>
+            <div id="scrGroups"></div>
+            <div class="scr-pager" id="scrBrandPager"></div>
+
+            <!-- إضافة جهاز: ماركة + اسم الموديل وبس -->
+            <form id="scrAddDeviceForm" class="scr-add-inline scr-add-inline--simple">
+              <strong><i class="fa-solid fa-plus"></i> <?= $en ? 'Add a device' : 'ضيف جهاز' ?></strong>
+              <div class="scr-add-fields">
+                <select name="brand" id="scrDevBrand" class="form-control" required>
+                  <option value=""><?= $en ? 'Pick the brand' : 'اختار الماركة' ?></option>
+                </select>
+                <input type="text" name="model_name" id="scrDevModel" class="form-control" required placeholder="<?= $en ? 'Model name — Galaxy A15, Redmi Note 14…' : 'اسم الموديل — Galaxy A15، Redmi Note 14…' ?>">
+                <input type="url" name="image_url" id="scrDevImage" class="form-control" dir="ltr" placeholder="<?= $en ? 'Photo link (optional) — https://…' : 'لينك الصورة (اختياري) — https://…' ?>">
+                <button type="submit" class="btn btn-teal"><i class="fa-solid fa-plus"></i> <?= $en ? 'Add' : 'أضف' ?></button>
+              </div>
+              <p class="scr-hint"><?= $en ? 'Brand + model name are enough. The photo link is a direct link (Google/Drive) — no uploads, nothing taken from the server space.' : 'الماركة واسم الموديل كفاية. لينك الصورة (من جوجل/دريڤ) اختياري — مفيش رفع ملفات ولا مساحة بتتاكل.' ?></p>
+            </form>
+          </div>
+
+        </div>
+      </section>
+
+      <?php if ($isAdmin): ?>
       <section class="tab-panel" id="tab-inventory">
         <div class="card">
           <div class="card-header">
@@ -639,6 +752,7 @@ $jsConfig = [
                 <option value="mobiles"><?= $en ? 'Smartphones' : 'هواتف' ?></option>
                 <option value="accessories"><?= $en ? 'Accessories' : 'إكسسوارات' ?></option>
                 <option value="wearables"><?= $en ? 'Wearables' : 'ساعات ذكية' ?></option>
+                <option value="screens"><?= $en ? 'Screen Protectors' : 'اسكرينات' ?></option>
               </select>
               <?php if ($isAdmin): ?>
                 <button type="button" class="btn btn-teal btn-sm" onclick="switchTab('add-product')"><i class="fa-solid fa-plus"></i> <?= $en ? 'Add Product' : 'إضافة منتج جديد' ?></button>
@@ -669,7 +783,6 @@ $jsConfig = [
       </section>
       <?php endif; ?>
 
-      
       <section class="tab-panel" id="tab-maintenance">
         <div class="card">
           <div class="card-header">

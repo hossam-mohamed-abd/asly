@@ -102,7 +102,25 @@ if (session_status() === PHP_SESSION_NONE) {
         'samesite' => $isHttpsReq ? 'None' : 'Lax',
     ]);
     ini_set('session.use_strict_mode', '1');
+    $sessPathOverride = aslyEnv('SESSION_SAVE_PATH', '');
+    if ($sessPathOverride !== '' && is_dir($sessPathOverride) && is_writable($sessPathOverride)) {
+        session_save_path($sessPathOverride);
+    }
     session_start();
+}
+
+/** يفتح الـ session من غير ما يقفلها — الصور بتتقري في نفس وقت باقي الطلبات */
+function appSessionOpenReadOnly(): void
+{
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        return;
+    }
+    $sessName = preg_replace('/[^a-zA-Z0-9_]/', '', aslyEnv('SESSION_NAME', 'ASLY_SESSID')) ?: 'ASLY_SESSID';
+    if (isset($_COOKIE[$sessName])) {
+        session_name($sessName);
+        // read_and_close: مش بنقفل الـ session لباقي الطلبات، فمفيش تعليق/ريلود
+        @session_start(['read_and_close' => true]);
+    }
 }
 
 function appBasePath(): string

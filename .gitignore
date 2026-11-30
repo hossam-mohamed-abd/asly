@@ -3,3 +3,7 @@ Thumbs.db
 *.sqlite
 *.sqlite-journal
 *.log
+image-search/
+uploads/devices/*.jpg
+uploads/devices/tried/
+__pycache__/
