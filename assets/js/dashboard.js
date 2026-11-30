@@ -2666,6 +2666,7 @@
           if (dev) openDeviceEditor(dev);
         });
       });
+      bindDrawerButtons(list, BRW.devices);
       list.querySelectorAll("[data-dev-del]").forEach(btn => {
         btn.addEventListener("click", () => {
           const dev = BRW.devices.find(x => Number(x.id) === Number(btn.getAttribute("data-dev-del")));
@@ -2706,9 +2707,19 @@
              data-src="${esc(d.image)}" data-ph="${esc(ph)}" data-tries="0"
              onerror="this.onerror=null;this.src=this.getAttribute('data-ph');"></span>`
       : `<span class="scr-dev-shot"><img class="scr-dev-img" src="${esc(ph)}" alt="${esc(d.model_name)}"></span>`;
+    // الدرج والعدد: «درج ٤ · ٧ اسكرينة» — والضغط عليه يعدّلهم على طول
+    const drawer = glass ? String(glass.drawer || "") : "";
+    const qty = glass && glass.quantity !== undefined && glass.quantity !== null ? Number(glass.quantity) : null;
     const badge = glass
-      ? `<span class="scr-dev-shelf"><i class="fa-solid fa-location-dot"></i> ${esc(glass.shelf || tr("بدون رف", "no shelf"))} · #${glass.glass_no}</span>`
-      : `<span class="scr-dev-noshelf">${tr("لسه ملهاش مجموعة", "no group yet")}</span>`;
+      ? `<button type="button" class="scr-dev-drawer" data-dev-drawer="${d.id}"
+              title="${tr("دوس تغيّر الدرج أو العدد", "Click to change the drawer or the count")}">
+            <i class="fa-solid fa-box-open"></i>
+            <span>${drawer !== "" ? esc(drawer) : tr("من غير درج", "no drawer")}</span>
+            ${qty !== null ? `<em>${qty} ${tr("اسكرينة", "screens")}</em>` : ""}
+          </button>`
+      : `<button type="button" class="scr-dev-noshelf" data-dev-drawer="${d.id}">
+            <i class="fa-solid fa-plus"></i> ${tr("حدّد الدرج", "Set drawer")}
+          </button>`;
     return `<figure class="scr-dev-card" data-dev="${d.id}" title="${esc((d.brand ? d.brand + ' ' : '') + d.model_name)}">
         ${shot}
         <figcaption>
@@ -2819,7 +2830,7 @@
           <span>${total} ${tr("جهاز", "devices")} · ${tr("صفحة", "page")} ${res.page || BRW.searchPage}/${pages}</span>`;
       }
       list.innerHTML = rows.map(d => deviceCard({
-        id: d.id, brand: d.brand, model_name: d.label, image: d.image, glasses: []
+        id: d.id, brand: d.brand, model_name: d.label, image: d.image, glasses: d.glasses || []
       })).join("") || `<p class="scr-hint">${tr("مفيش جهاز بالاسم ده — جرّب جزء من الاسم", "Nothing by that name — try part of it")}</p>`;
       watchDeviceImages(list);
       list.querySelectorAll("[data-dev-setglass]").forEach(btn => {
@@ -2834,6 +2845,7 @@
           if (dev) openDeviceEditor({ id: dev.id, brand: dev.brand, model_name: dev.label, image: dev.image, image_manual: dev.image_manual });
         });
       });
+      bindDrawerButtons(list, rows.map(d => Object.assign({ model_name: d.label, glasses: [] }, d)));
       list.querySelectorAll("[data-dev-del]").forEach(btn => {
         btn.addEventListener("click", () => {
           const dev = rows.find(x => Number(x.id) === Number(btn.getAttribute("data-dev-del")));
@@ -2877,6 +2889,107 @@
         if (box && typeof box.scrollIntoView === "function") box.scrollIntoView({ block: "nearest" });
       });
     });
+  }
+
+  /* ---------- درج الجهاز: «اسكرينة الجهاز ده في درج كذا، وفيها كذا اسكرينة» ---------- */
+  function bindDrawerButtons(root, devices) {
+    (root || document).querySelectorAll("[data-dev-drawer]").forEach(btn => {
+      if (btn.dataset.bound === "1") return;
+      btn.dataset.bound = "1";
+      btn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const id = Number(btn.getAttribute("data-dev-drawer"));
+        const dev = (devices || []).find(x => Number(x.id) === id) || { id };
+        openDrawerEditor(dev);
+      });
+    });
+  }
+
+  /** نافذة صغيرة جدًا: درج + عدد. حفظ واحد وبس. */
+  function openDrawerEditor(dev) {
+    const id = Number(dev && dev.id);
+    if (!id) return;
+    closeDrawerEditor();
+    const glass = (dev.glasses || [])[0] || {};
+    const name = [dev.brand, dev.model_name].filter(Boolean).join(" ") || tr("الجهاز", "device");
+    const wrap = document.createElement("div");
+    wrap.className = "scr-modal-back";
+    wrap.id = "scrDrawerEditor";
+    wrap.innerHTML = `
+      <div class="scr-modal scr-modal--slim" role="dialog" aria-modal="true">
+        <div class="scr-modal-head">
+          <strong><i class="fa-solid fa-box-open"></i> ${esc(name)}</strong>
+          <button type="button" class="scr-modal-x" data-dr-close><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <div class="scr-modal-body">
+          <label class="scr-ed-field">
+            <span>${tr("الدرج", "Drawer")}</span>
+            <input type="text" id="scrDrDrawer" class="form-control" value="${esc(glass.drawer || "")}"
+                   placeholder="${tr("مثال: درج ٤ / درج أ-٢", "e.g. drawer 4 / A-2")}">
+          </label>
+          <label class="scr-ed-field">
+            <span>${tr("عدد الاسكرينات", "Number of screens")}</span>
+            <input type="number" id="scrDrQty" class="form-control" min="0" inputmode="numeric"
+                   value="${glass.quantity !== undefined && glass.quantity !== null ? Number(glass.quantity) : 0}">
+          </label>
+          <p class="scr-hint" id="scrDrMsg">${tr("الدرج بيخص اسكرينة الجهاز ده بس — تقدر تغيّره في أي وقت.", "The drawer belongs to this device's screen — you can change it anytime.")}</p>
+        </div>
+        <div class="scr-modal-foot">
+          <button type="button" class="btn btn-ghost" data-dr-close>${tr("إلغاء", "Cancel")}</button>
+          <button type="button" class="btn btn-teal" id="scrDrSave"><i class="fa-solid fa-floppy-disk"></i> ${tr("حفظ", "Save")}</button>
+        </div>
+      </div>`;
+    document.body.appendChild(wrap);
+    wrap.querySelectorAll("[data-dr-close]").forEach(b => b.addEventListener("click", closeDrawerEditor));
+    wrap.addEventListener("click", (e) => { if (e.target === wrap) closeDrawerEditor(); });
+
+    const drawerInput = wrap.querySelector("#scrDrDrawer");
+    const qtyInput = wrap.querySelector("#scrDrQty");
+    wrap.querySelector("#scrDrSave").addEventListener("click", async () => {
+      const btn = wrap.querySelector("#scrDrSave");
+      const msg = wrap.querySelector("#scrDrMsg");
+      btn.disabled = true;
+      try {
+        const res = await apiFetch("api/screens.php?action=device_drawer", {
+          method: "POST",
+          json: {
+            device_id: id,
+            drawer: drawerInput.value.trim(),
+            quantity: Math.max(0, Number(qtyInput.value || 0)),
+          }
+        });
+        // الكارت يتحدّث في مكانه
+        const card = document.querySelector(`.scr-dev-card[data-dev="${id}"]`);
+        const badge = card ? card.querySelector("[data-dev-drawer]") : null;
+        if (badge) {
+          badge.className = "scr-dev-drawer";
+          badge.innerHTML = `<i class="fa-solid fa-box-open"></i>
+            <span>${esc(res.drawer || tr("من غير درج", "no drawer"))}</span>
+            <em>${Number(res.quantity) || 0} ${tr("اسكرينة", "screens")}</em>`;
+        }
+        const inList = (BRW.devices || []).find(x => Number(x.id) === id);
+        if (inList) {
+          inList.glasses = [{
+            glass_no: res.glass_no,
+            shelf: res.shelf || "",
+            drawer: res.drawer || "",
+            quantity: Number(res.quantity) || 0,
+          }];
+        }
+        closeDrawerEditor();
+        showToast(res.message || tr("الدرج اتسجل", "Drawer saved"));
+      } catch (err) {
+        msg.textContent = err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    if (drawerInput) { drawerInput.focus(); drawerInput.select(); }
+  }
+
+  function closeDrawerEditor() {
+    document.getElementById("scrDrawerEditor")?.remove();
   }
 
   /**
@@ -3102,6 +3215,9 @@
     fd.set("brand", brand);
     fd.set("model_name", model);
     fd.set("device_kind", document.getElementById("scrDevKind")?.value || "phone");
+    // لينك صورة (اختياري) — من غير رفع ملفات
+    const imgLink = (document.getElementById("scrDevImage")?.value || "").trim();
+    if (imgLink) fd.set("image_url", imgLink);
     // «نفس اسكرينة» = نفس رقم الزجاجة
     const same = DEV_LINKS[0] || null;
     if (same) fd.set("link_to", String(same.id));
@@ -3119,6 +3235,8 @@
       }
       showToast(res.message || tr("تمت إضافة الجهاز", "Device added"));
       document.getElementById("scrDevModel").value = "";
+      const imgEl = document.getElementById("scrDevImage");
+      if (imgEl) imgEl.value = "";
       DEV_LINKS.length = 0;
       paintPickedChips("scrDevLinkChips", DEV_LINKS);
       await loadScreensMeta();

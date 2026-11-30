@@ -714,8 +714,10 @@ $jsConfig = [
                   <option value=""><?= $en ? 'Pick the brand' : 'اختار الماركة' ?></option>
                 </select>
                 <input type="text" name="model_name" id="scrDevModel" class="form-control" required placeholder="<?= $en ? 'Model name — Galaxy A15, Redmi Note 14…' : 'اسم الموديل — Galaxy A15، Redmi Note 14…' ?>">
+                <input type="url" name="image_url" id="scrDevImage" class="form-control" dir="ltr" placeholder="<?= $en ? 'Photo link (optional) — https://…' : 'لينك الصورة (اختياري) — https://…' ?>">
                 <button type="submit" class="btn btn-teal"><i class="fa-solid fa-plus"></i> <?= $en ? 'Add' : 'أضف' ?></button>
               </div>
+              <p class="scr-hint"><?= $en ? 'Brand + model name are enough. The photo link is a direct link (Google/Drive) — no uploads, nothing taken from the server space.' : 'الماركة واسم الموديل كفاية. لينك الصورة (من جوجل/دريڤ) اختياري — مفيش رفع ملفات ولا مساحة بتتاكل.' ?></p>
             </form>
           </div>
 

@@ -15,7 +15,7 @@ $GLOBALS['ASLY_IS_ADMIN'] = $isAdmin;
 $GLOBALS['ASLY_PDO'] = $pdo;
 $writeActions = ['save', 'adjust', 'delete', 'move', 'save_model', 'save_type', 'delete_type', 'link_devices', 'unlink_device', 'save_size', 'add_existing_size', 'delete_size',
     'save_glass', 'delete_glass', 'assign_glass', 'unassign_glass', 'link_glass_screen',
-    'set_qty', 'set_shelf', 'rename_glass', 'merge_glass', 'delete_device', 'save_device'];
+    'set_qty', 'set_shelf', 'rename_glass', 'merge_glass', 'delete_device', 'save_device', 'device_drawer'];
 if (in_array($action, $writeActions, true)) {
     requireAdminApi();
 }
@@ -989,6 +989,35 @@ function deviceManualImage(array $row): string
     return stripos($u, 'gsmarena.com') === false ? $u : '';
 }
 
+/**
+ * يحدّد لينك الصورة اللي الأدمن كتبه (أو يرجّعه تلقائي لو فاضي).
+ * لينك مباشر بس — مفيش رفع ملفات ولا تنزيل.
+ */
+function applyDeviceImageLink(PDO $pdo, int $id, string $url): void
+{
+    $url = trim($url);
+    if ($url !== '' && !preg_match('#^https?://#i', $url)) {
+        return; // مش لينك صالح: بنسيب الحالة زي ما هي
+    }
+    try {
+        $pdo->prepare('UPDATE device_models SET image_url = ? WHERE id = ?')
+            ->execute([$url !== '' ? $url : null, $id]);
+    } catch (Throwable $e) {
+        // عمود مش موجود — بنكمّل
+    }
+}
+
+/** شكل الرف والدرج في سطر واحد: «A-2 · درج ٤» — من غير شرطة زيادة لو واحد منهم فاضي */
+function glassShelfLabel(string $shelf, string $drawer): string
+{
+    $shelf = trim($shelf);
+    $drawer = trim($drawer);
+    if ($shelf !== '' && $drawer !== '') {
+        return $shelf . ' · ' . $drawer;
+    }
+    return $shelf !== '' ? $shelf : $drawer;
+}
+
 function labelForModel(array $model): string
 {
     $brand = trim((string)($model['brand'] ?? ''));
@@ -1905,8 +1934,31 @@ if ($method === 'GET') {
         $params[] = $q . '%';
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);
+        $rows = $stmt->fetchAll();
+        // الدرج والعدد لكل نتيجة — استعلام واحد للصفحة كلها
+        $glassMap = [];
+        if ($rows) {
+            $ids = implode(',', array_map(fn($r) => (int)$r['id'], $rows));
+            foreach ($pdo->query("
+                SELECT m.device_id, m.glass_no, g.shelf_code, g.drawer_label, g.total_qty
+                FROM device_glass_map m
+                LEFT JOIN screen_glasses g ON g.glass_no = m.glass_no
+                WHERE m.device_id IN ($ids)
+                ORDER BY m.glass_no ASC
+            ")->fetchAll() as $g) {
+                $drawer = (string)($g['drawer_label'] ?? '');
+                $shelfCode = (string)($g['shelf_code'] ?? '');
+                $glassMap[(int)$g['device_id']][] = [
+                    'glass_no' => (int)$g['glass_no'],
+                    'shelf_code' => $shelfCode,
+                    'drawer' => $drawer,
+                    'quantity' => (int)($g['total_qty'] ?? 0),
+                    'shelf' => glassShelfLabel($shelfCode, $drawer),
+                ];
+            }
+        }
         $out = [];
-        foreach ($stmt->fetchAll() as $r) {
+        foreach ($rows as $r) {
             $r['image_real'] = deviceImageSlugFromCatalog((string)($r['image_slug'] ?? ''));
             $out[] = [
                 'id' => (int)$r['id'],
@@ -1917,6 +1969,8 @@ if ($method === 'GET') {
                 'image_manual' => deviceManualImage($r),
                 'slug' => (string)($r['image_slug'] ?? ''),
                 'screen_inch' => $r['screen_inch'] !== null ? (float)$r['screen_inch'] : null,
+                'glass_numbers' => array_map(fn($g) => $g['glass_no'], $glassMap[(int)$r['id']] ?? []),
+                'glasses' => $glassMap[(int)$r['id']] ?? [],
             ];
         }
         $cnt = $pdo->prepare('SELECT COUNT(*) FROM device_models d WHERE ' . implode(' AND ', $where));
@@ -1965,16 +2019,21 @@ if ($method === 'GET') {
             $ids = implode(',', array_map(fn($r) => (int)$r['id'], $rows));
             $map = [];
             foreach ($pdo->query("
-                SELECT m.device_id, m.glass_no, g.label AS glass_label, g.shelf_code, g.drawer_label
+                SELECT m.device_id, m.glass_no, g.label AS glass_label, g.shelf_code, g.drawer_label, g.total_qty
                 FROM device_glass_map m
                 LEFT JOIN screen_glasses g ON g.glass_no = m.glass_no
                 WHERE m.device_id IN ($ids)
                 ORDER BY m.glass_no ASC
             ") as $r) {
+                $drawer = (string)($r['drawer_label'] ?? '');
+                $shelfCode = (string)($r['shelf_code'] ?? '');
                 $map[(int)$r['device_id']][] = [
                     'glass_no' => (int)$r['glass_no'],
                     'glass_label' => (string)($r['glass_label'] ?? ''),
-                    'shelf' => trim((string)($r['shelf_code'] ?? '') . ((string)($r['drawer_label'] ?? '') !== '' ? ' - ' . $r['drawer_label'] : '')),
+                    'shelf_code' => $shelfCode,
+                    'drawer' => $drawer,
+                    'quantity' => (int)($r['total_qty'] ?? 0),
+                    'shelf' => glassShelfLabel($shelfCode, $drawer),
                 ];
             }
             foreach ($rows as $r) {
@@ -2666,6 +2725,72 @@ if ($action === 'save_device') {
     ]);
 }
 
+/**
+ * درج الجهاز: { device_id, drawer, quantity } — بسيطة جدًا:
+ * «الاسكرينة بتاعة الجهاز ده في درج كذا، وفيها كذا اسكرينة».
+ * لو الجهاز ملوش رقم زجاجة بنعمله واحد على طول، والدرج بيتسجل عليه.
+ */
+if ($action === 'device_drawer') {
+    $deviceId = (int)($input['device_id'] ?? 0);
+    if ($deviceId <= 0) {
+        jsonResponse(['ok' => false, 'error' => $en ? 'Pick a device first.' : 'اختار جهاز الأول.'], 400);
+    }
+    $st = $pdo->prepare('SELECT id, brand, model_name FROM device_models WHERE id = ? LIMIT 1');
+    $st->execute([$deviceId]);
+    $dev = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$dev) {
+        jsonResponse(['ok' => false, 'error' => $en ? 'Device not found.' : 'الجهاز مش موجود.'], 404);
+    }
+
+    $drawer = trim((string)($input['drawer'] ?? ''));
+    $hasQty = array_key_exists('quantity', $input);
+    $qty = max(0, (int)($input['quantity'] ?? 0));
+
+    // رقم الزجاجة بتاع الجهاز (أو واحد جديد باسمه)
+    // الجهاز ملوش رقم؟ giveDeviceNumber بيعمله واحد باسمه على طول
+    $no = giveDeviceNumber($pdo, $deviceId);
+    if ($no <= 0) {
+        jsonResponse(['ok' => false, 'error' => $en ? 'Could not create a glass number.' : 'مقدرناش نعمل رقم زجاجة للجهاز.'], 500);
+    }
+
+    $sets = ['drawer_label = ?'];
+    $vals = [$drawer !== '' ? $drawer : null];
+    if ($hasQty) {
+        $sets[] = 'total_qty = ?';
+        $vals[] = $qty;
+    }
+    $vals[] = $no;
+    $pdo->prepare('UPDATE screen_glasses SET ' . implode(', ', $sets) . ' WHERE glass_no = ?')->execute($vals);
+
+    // نفس العدد بيتزامن على الاسكرينات المربوطة بالرقم (عشان المخزون يفضل مظبوط)
+    if ($hasQty) {
+        try {
+            $pdo->prepare('UPDATE screen_protectors SET quantity = ?
+                           WHERE id IN (SELECT screen_id FROM screen_glass_links WHERE glass_no = ?)')
+                ->execute([$qty, $no]);
+        } catch (Throwable $e) {
+            // الجدول مش موجود
+        }
+    }
+    rebuildGlassCompatibility($pdo, $no);
+
+    $row = $pdo->prepare('SELECT shelf_code, drawer_label, total_qty FROM screen_glasses WHERE glass_no = ? LIMIT 1');
+    $row->execute([$no]);
+    $g = $row->fetch(PDO::FETCH_ASSOC) ?: [];
+
+    jsonResponse([
+        'ok' => true,
+        'device_id' => $deviceId,
+        'glass_no' => $no,
+        'drawer' => (string)($g['drawer_label'] ?? $drawer),
+        'shelf' => glassShelfLabel((string)($g['shelf_code'] ?? ''), (string)($g['drawer_label'] ?? '')),
+        'quantity' => (int)($g['total_qty'] ?? 0),
+        'message' => $en
+            ? 'Saved: ' . $dev['model_name'] . ' → ' . ($drawer !== '' ? $drawer : 'no drawer') . ($hasQty ? (' · ' . $qty . ' screen(s)') : '')
+            : 'اتسجل: ' . $dev['model_name'] . ' → ' . ($drawer !== '' ? $drawer : 'من غير درج') . ($hasQty ? (' · ' . $qty . ' اسكرينة') : ''),
+    ]);
+}
+
 if ($action === 'delete_glass') {
     $no = (int)($input['glass_no'] ?? 0);
     // the number stops being used: its phones and protectors go with it (no zombie rows)
@@ -2872,10 +2997,12 @@ if ($action === 'save_model') {
         $pdo->prepare('UPDATE device_models SET screen_inch = ?, device_kind = ? WHERE id = ?')
             ->execute([$inch, $kind ?: 'phone', $existingId]);
         $id = $existingId;
+        applyDeviceImageLink($pdo, $existingId, (string)($input['image_url'] ?? ''));
     } else {
         $pdo->prepare('INSERT INTO device_models (brand, model_name, screen_inch, width_mm, height_mm, device_kind, is_active, created_at) VALUES (?, ?, ?, 0, 0, ?, 1, ?)')
             ->execute([$brand, $modelName, $inch, $kind ?: 'phone', date('Y-m-d H:i:s')]);
         $id = (int)$pdo->lastInsertId();
+        applyDeviceImageLink($pdo, $id, (string)($input['image_url'] ?? ''));
     }
     // the glass number travels with the phone: a new device added "like" an existing one joins its number
     $glassNumbers = [];
