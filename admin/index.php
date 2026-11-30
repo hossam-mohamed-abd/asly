@@ -702,8 +702,23 @@ $jsConfig = [
               </div>
             </div>
 
+            <!-- ٢-أ · الدرج وعدد الاسكرينات: مكان واحد بس، فوق -->
+            <div class="scr-drawerbar" id="scrDrawerBar">
+              <div class="scr-drawerbar-head">
+                <strong><i class="fa-solid fa-box-open"></i> <?= $en ? 'Drawer & screens' : 'الدرج وعدد الاسكرينات' ?></strong>
+                <span class="scr-hint"><?= $en ? 'One place only: every phone with the same drawer becomes one group below, and the drawer + count show once for the whole group.' : 'مكان واحد بس: كل الهواتف اللي في نفس الدرج بتتحوّل لمجموعة واحدة تحت، والدرج والعدد بيبانوا مرة واحدة للمجموعة كلها.' ?></span>
+              </div>
+              <div class="scr-drawerbar-body">
+                <div class="scr-drawerbar-pick" id="scrDrawerPick"></div>
+                <input type="text" id="scrDrawerName" class="form-control" placeholder="<?= $en ? 'Drawer — e.g. 4 / A-2' : 'الدرج — مثال: ٤ / أ-٢' ?>">
+                <input type="number" id="scrDrawerQty" class="form-control" min="0" inputmode="numeric" placeholder="<?= $en ? 'Screens count' : 'عدد الاسكرينات' ?>">
+                <button type="button" class="btn btn-teal" id="scrDrawerSave"><i class="fa-solid fa-floppy-disk"></i> <?= $en ? 'Save' : 'حفظ' ?></button>
+              </div>
+              <p class="scr-hint" id="scrDrawerMsg"><?= $en ? 'Pick a phone from the cards below with 📦, then type the drawer and the count.' : 'اختار جهاز من الكروت اللي تحت بزرار 📦، بعدين اكتب الدرج والعدد.' ?></p>
+            </div>
+
             <div class="scr-brand-head" id="scrBrandHead"></div>
-            <div class="scr-device-grid" id="scrBrandDevices"></div>
+            <div id="scrGroups"></div>
             <div class="scr-pager" id="scrBrandPager"></div>
 
             <!-- إضافة جهاز: ماركة + اسم الموديل وبس -->

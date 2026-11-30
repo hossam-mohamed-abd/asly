@@ -2635,7 +2635,7 @@
 
   /** قسم ماركة واحدة: كروت فيها الصورة والاسم، وصفحات */
   async function loadBrandDevices(page) {
-    const list = document.getElementById("scrBrandDevices");
+    const list = document.getElementById("scrGroups");
     const head = document.getElementById("scrBrandHead");
     if (!list || !BRW.brand) return;
     BRW.page = page || 1;
@@ -2649,30 +2649,9 @@
       BRW.pages = res.pages || 1;
       if (head) {
         head.innerHTML = `<strong>${esc(BRW.brand)}</strong>
-          <span>${BRW.total} ${tr("جهاز", "devices")} · ${tr("صفحة", "page")} ${BRW.page}/${BRW.pages}</span>`;
+          <span>${BRW.total} ${tr("جهاز", "devices")} · ${BRW.page}/${BRW.pages}</span>`;
       }
-      list.innerHTML = BRW.devices.map(d => deviceCard(d)).join("") ||
-        `<p class="scr-hint">${tr("مفيش جهاز بالاسم ده في الماركة", "No device by that name in this brand")}</p>`;
-      watchDeviceImages(list);
-      list.querySelectorAll("[data-dev-setglass]").forEach(btn => {
-        btn.addEventListener("click", () => {
-          const dev = BRW.devices.find(x => Number(x.id) === Number(btn.getAttribute("data-dev-setglass")));
-          if (dev) linkDeviceToGlass(dev);
-        });
-      });
-      list.querySelectorAll("[data-dev-edit]").forEach(btn => {
-        btn.addEventListener("click", () => {
-          const dev = BRW.devices.find(x => Number(x.id) === Number(btn.getAttribute("data-dev-edit")));
-          if (dev) openDeviceEditor(dev);
-        });
-      });
-      bindDrawerButtons(list, BRW.devices);
-      list.querySelectorAll("[data-dev-del]").forEach(btn => {
-        btn.addEventListener("click", () => {
-          const dev = BRW.devices.find(x => Number(x.id) === Number(btn.getAttribute("data-dev-del")));
-          deleteDeviceForever(dev || { id: Number(btn.getAttribute("data-dev-del")) });
-        });
-      });
+      paintGroups(list, res.groups || [], BRW.devices);
       paintBrandPager();
     } catch (err) {
       list.innerHTML = `<p class="scr-hint">${esc(err.message)}</p>`;
@@ -2707,30 +2686,17 @@
              data-src="${esc(d.image)}" data-ph="${esc(ph)}" data-tries="0"
              onerror="this.onerror=null;this.src=this.getAttribute('data-ph');"></span>`
       : `<span class="scr-dev-shot"><img class="scr-dev-img" src="${esc(ph)}" alt="${esc(d.model_name)}"></span>`;
-    // الدرج والعدد: «درج ٤ · ٧ اسكرينة» — والضغط عليه يعدّلهم على طول
-    const drawer = glass ? String(glass.drawer || "") : "";
-    const qty = glass && glass.quantity !== undefined && glass.quantity !== null ? Number(glass.quantity) : null;
-    const badge = glass
-      ? `<button type="button" class="scr-dev-drawer" data-dev-drawer="${d.id}"
-              title="${tr("دوس تغيّر الدرج أو العدد", "Click to change the drawer or the count")}">
-            <i class="fa-solid fa-box-open"></i>
-            <span>${drawer !== "" ? esc(drawer) : tr("من غير درج", "no drawer")}</span>
-            ${qty !== null ? `<em>${qty} ${tr("اسكرينة", "screens")}</em>` : ""}
-          </button>`
-      : `<button type="button" class="scr-dev-noshelf" data-dev-drawer="${d.id}">
-            <i class="fa-solid fa-plus"></i> ${tr("حدّد الدرج", "Set drawer")}
-          </button>`;
-    return `<figure class="scr-dev-card" data-dev="${d.id}" title="${esc((d.brand ? d.brand + ' ' : '') + d.model_name)}">
+    // الكارت: صورة + اسم + (تعديل / اختيار للدرج / مسح) — الدرج والعدد ليهم مكان واحد فوق
+    return `<figure class="scr-dev-card${d.is_focus ? " is-focus" : ""}" data-dev="${d.id}" title="${esc((d.brand ? d.brand + ' ' : '') + d.model_name)}">
         ${shot}
         <figcaption>
           <strong>${esc(d.model_name)}</strong>
-          ${badge}
           <span class="scr-dev-actions">
             <button type="button" class="btn btn-ghost btn-sm" data-dev-edit="${d.id}" title="${tr("عدّل الاسم أو الصورة", "Edit name or photo")}">
               <i class="fa-solid fa-pen"></i> ${tr("تعديل", "Edit")}
             </button>
-            <button type="button" class="btn btn-ghost btn-sm" data-dev-setglass="${d.id}">
-              <i class="fa-solid fa-link"></i> ${tr("اربطه", "Link")}
+            <button type="button" class="btn btn-ghost btn-sm" data-dev-pick="${d.id}" title="${tr("اختاره للدرج اللي فوق", "Pick it for the drawer above")}">
+              <i class="fa-solid fa-box-open"></i>
             </button>
             <button type="button" class="scr-dev-del" data-dev-del="${d.id}" title="${tr("امسح الجهاز نهائيًا", "Delete device permanently")}">
               <i class="fa-solid fa-xmark"></i>
@@ -2803,7 +2769,7 @@
   const SEARCH_PER_PAGE = 12;
 
   async function searchAllDevices(q, page) {
-    const list = document.getElementById("scrBrandDevices");
+    const list = document.getElementById("scrGroups");
     const head = document.getElementById("scrBrandHead");
     const bar = document.getElementById("scrBrandPager");
     if (!list) return;
@@ -2827,31 +2793,36 @@
       BRW.searchPages = pages;
       if (head) {
         head.innerHTML = `<strong>${tr("نتيجة البحث", "Search results")}: ${esc(term)}</strong>
-          <span>${total} ${tr("جهاز", "devices")} · ${tr("صفحة", "page")} ${res.page || BRW.searchPage}/${pages}</span>`;
+          <span>${total} ${tr("جهاز", "devices")} · ${BRW.searchPage}/${pages}</span>`;
       }
-      list.innerHTML = rows.map(d => deviceCard({
-        id: d.id, brand: d.brand, model_name: d.label, image: d.image, glasses: d.glasses || []
-      })).join("") || `<p class="scr-hint">${tr("مفيش جهاز بالاسم ده — جرّب جزء من الاسم", "Nothing by that name — try part of it")}</p>`;
+      // مجموعة الجهاز اللي بحثت عنه الأول (وهو أول واحد جواها)، وبعدها باقي النتايج
+      const focus = res.focus && (res.focus.devices || []).length ? res.focus : null;
+      if (focus) {
+        // الجهاز اللي بحثت عنه أول واحد — مضمون مهما كان ترتيب السيرفر
+        const first = rows[0] ? Number(rows[0].id) : 0;
+        const fd = focus.devices;
+        const at = fd.findIndex(x => Number(x.id) === first);
+        if (at > 0) fd.unshift(fd.splice(at, 1)[0]);
+        fd.forEach((x, i) => { x.is_focus = i === 0; });
+      }
+      const focusIds = focus ? new Set(focus.devices.map(d => Number(d.id))) : new Set();
+      const rest = rows.filter(d => !focusIds.has(Number(d.id))).map(d => ({
+        id: d.id, brand: d.brand, model_name: d.label, label: d.label,
+        image: d.image, image_manual: d.image_manual, glasses: d.glasses || []
+      }));
+      let html = "";
+      if (focus) {
+        html += deviceGroupBlock({
+          drawer: focus.drawer, quantity: focus.quantity, count: focus.count, devices: focus.devices
+        }, { focus: true });
+      }
+      if (rest.length) {
+        html += deviceGroupBlock({ drawer: "", quantity: 0, count: rest.length, devices: rest },
+          { title: focus ? tr("نتايج تانية", "Other matches") : "" });
+      }
+      list.innerHTML = html || `<p class="scr-hint">${tr("مفيش جهاز بالاسم ده — جرّب جزء من الاسم", "Nothing by that name — try part of it")}</p>`;
       watchDeviceImages(list);
-      list.querySelectorAll("[data-dev-setglass]").forEach(btn => {
-        btn.addEventListener("click", () => {
-          const dev = rows.find(x => Number(x.id) === Number(btn.getAttribute("data-dev-setglass")));
-          if (dev) linkDeviceToGlass({ id: dev.id, label: dev.label, brand: dev.brand, glass_numbers: [] });
-        });
-      });
-      list.querySelectorAll("[data-dev-edit]").forEach(btn => {
-        btn.addEventListener("click", () => {
-          const dev = rows.find(x => Number(x.id) === Number(btn.getAttribute("data-dev-edit")));
-          if (dev) openDeviceEditor({ id: dev.id, brand: dev.brand, model_name: dev.label, image: dev.image, image_manual: dev.image_manual });
-        });
-      });
-      bindDrawerButtons(list, rows.map(d => Object.assign({ model_name: d.label, glasses: [] }, d)));
-      list.querySelectorAll("[data-dev-del]").forEach(btn => {
-        btn.addEventListener("click", () => {
-          const dev = rows.find(x => Number(x.id) === Number(btn.getAttribute("data-dev-del")));
-          deleteDeviceForever(dev ? { id: dev.id, brand: dev.brand, model_name: dev.label } : { id: Number(btn.getAttribute("data-dev-del")) });
-        });
-      });
+      bindDeviceCardButtons(list, [].concat(focus ? focus.devices : [], rest));
       paintSearchPager(pages);
     } catch (err) {
       list.innerHTML = `<p class="scr-hint">${esc(err.message)}</p>`;
@@ -2885,111 +2856,175 @@
         const n = Number(btn.getAttribute("data-spage"));
         if (!n || n === cur || n < 1 || n > total) return;
         searchAllDevices(BRW.search, n);
-        const box = document.getElementById("scrBrandDevices");
+        const box = document.getElementById("scrGroups");
         if (box && typeof box.scrollIntoView === "function") box.scrollIntoView({ block: "nearest" });
       });
     });
   }
 
-  /* ---------- درج الجهاز: «اسكرينة الجهاز ده في درج كذا، وفيها كذا اسكرينة» ---------- */
-  function bindDrawerButtons(root, devices) {
-    (root || document).querySelectorAll("[data-dev-drawer]").forEach(btn => {
-      if (btn.dataset.bound === "1") return;
-      btn.dataset.bound = "1";
-      btn.addEventListener("click", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const id = Number(btn.getAttribute("data-dev-drawer"));
-        const dev = (devices || []).find(x => Number(x.id) === id) || { id };
-        openDrawerEditor(dev);
+  /* ---------- المجموعات: كل درج = مجموعة، والدرج والعدد بيبانوا مرة واحدة بس ---------- */
+  /**
+   * بلوك مجموعة: هيدر فيه اسم الدرج + العدد، وتحته الهواتف بصورها بس.
+   * المجموعة اللي جواها الجهاز اللي بحثت عنه بتاخد كلاس is-focus، والجهاز نفسه
+   * بياخد is-focus كمان — وبيبقى أول واحد في المجموعة (الترتيب جاي من السيرفر).
+   */
+  function deviceGroupBlock(g, opts) {
+    const o = opts || {};
+    const hasDrawer = String(g.drawer || "").trim() !== "";
+    const count = Number(g.count || (g.devices || []).length) || 0;
+    const qty = Number(g.quantity) || 0;
+    const head = o.title
+      ? `<span class="scr-group-drawer"><i class="fa-solid fa-magnifying-glass"></i> ${esc(o.title)}</span>`
+      : hasDrawer
+      ? `<span class="scr-group-drawer"><i class="fa-solid fa-box-open"></i> ${esc(g.drawer)}${Number(g.parts) > 1 ? ` <em class="scr-group-part">(${Number(g.part)}/${Number(g.parts)})</em>` : ""}</span>
+         <span class="scr-group-count"><i class="fa-solid fa-mobile-screen"></i> ${qty} ${tr("اسكرينة", "screens")}</span>`
+      : `<span class="scr-group-drawer"><i class="fa-solid fa-box-open"></i> ${tr("من غير درج", "no drawer")}</span>`;
+    return `<section class="scr-group${hasDrawer ? "" : " is-nodrawer"}${o.focus ? " is-focus" : ""}">
+        <div class="scr-group-head">
+          ${head}
+          <span class="scr-group-devcount">${count} ${tr("جهاز", "devices")}</span>
+        </div>
+        <div class="scr-group-phones scr-device-grid">
+          ${(g.devices || []).map(d => deviceCard(d)).join("")}
+        </div>
+      </section>`;
+  }
+
+  /** بعد أي تعديل في المجموعات: نعيد الصفحة الحالية من السيرفر (مصدر الحقيقة) */
+  async function refreshScreensView() {
+    if (BRW.search) await searchAllDevices(BRW.search, 1);
+    else await loadBrandDevices(BRW.page || 1);
+    loadBrandList().catch(() => {});
+  }
+
+  /** بيرسم المجموعات الجاية من السيرفر (مصدر الحقيقة الوحيد) وبيربط أزرارها */
+  function paintGroups(container, groups, devices) {
+    if (!container) return;
+    const list = (groups || []).filter(g => (g.devices || []).length);
+    if (!list.length) {
+      container.innerHTML = `<p class="scr-hint">${tr("مفيش أجهزة هنا — ضيف جهاز من تحت.", "No devices here — add one below.")}</p>`;
+      return;
+    }
+    container.innerHTML = list.map(g => deviceGroupBlock(g)).join("");
+    watchDeviceImages(container);
+    // بنربط على أجهزة المجموعات نفسها (فيها الاسم والصورة والدرج) مش على قائمة منفصلة
+    const flat = [];
+    list.forEach(g => (g.devices || []).forEach(d => flat.push(d)));
+    (devices || []).forEach(d => { if (!flat.some(x => Number(x.id) === Number(d.id))) flat.push(d); });
+    bindDeviceCardButtons(container, flat);
+  }
+
+  /** أزرار الكارت: تعديل / اختيار للدرج / مسح نهائي */
+  function bindDeviceCardButtons(root, devices) {
+    const box = root || document;
+    const find = id => (devices || []).find(x => Number(x.id) === Number(id)) || { id: Number(id) };
+    box.querySelectorAll("[data-dev-edit]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const dev = find(btn.getAttribute("data-dev-edit"));
+        openDeviceEditor(dev);
+      });
+    });
+    box.querySelectorAll("[data-dev-pick]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const dev = find(btn.getAttribute("data-dev-pick"));
+        pickDrawerDevice(dev);
+      });
+    });
+    box.querySelectorAll("[data-dev-del]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        deleteDeviceForever(find(btn.getAttribute("data-dev-del")));
       });
     });
   }
 
-  /** نافذة صغيرة جدًا: درج + عدد. حفظ واحد وبس. */
-  function openDrawerEditor(dev) {
-    const id = Number(dev && dev.id);
-    if (!id) return;
-    closeDrawerEditor();
-    const glass = (dev.glasses || [])[0] || {};
-    const name = [dev.brand, dev.model_name].filter(Boolean).join(" ") || tr("الجهاز", "device");
-    const wrap = document.createElement("div");
-    wrap.className = "scr-modal-back";
-    wrap.id = "scrDrawerEditor";
-    wrap.innerHTML = `
-      <div class="scr-modal scr-modal--slim" role="dialog" aria-modal="true">
-        <div class="scr-modal-head">
-          <strong><i class="fa-solid fa-box-open"></i> ${esc(name)}</strong>
-          <button type="button" class="scr-modal-x" data-dr-close><i class="fa-solid fa-xmark"></i></button>
-        </div>
-        <div class="scr-modal-body">
-          <label class="scr-ed-field">
-            <span>${tr("الدرج", "Drawer")}</span>
-            <input type="text" id="scrDrDrawer" class="form-control" value="${esc(glass.drawer || "")}"
-                   placeholder="${tr("مثال: درج ٤ / درج أ-٢", "e.g. drawer 4 / A-2")}">
-          </label>
-          <label class="scr-ed-field">
-            <span>${tr("عدد الاسكرينات", "Number of screens")}</span>
-            <input type="number" id="scrDrQty" class="form-control" min="0" inputmode="numeric"
-                   value="${glass.quantity !== undefined && glass.quantity !== null ? Number(glass.quantity) : 0}">
-          </label>
-          <p class="scr-hint" id="scrDrMsg">${tr("الدرج بيخص اسكرينة الجهاز ده بس — تقدر تغيّره في أي وقت.", "The drawer belongs to this device's screen — you can change it anytime.")}</p>
-        </div>
-        <div class="scr-modal-foot">
-          <button type="button" class="btn btn-ghost" data-dr-close>${tr("إلغاء", "Cancel")}</button>
-          <button type="button" class="btn btn-teal" id="scrDrSave"><i class="fa-solid fa-floppy-disk"></i> ${tr("حفظ", "Save")}</button>
-        </div>
-      </div>`;
-    document.body.appendChild(wrap);
-    wrap.querySelectorAll("[data-dr-close]").forEach(b => b.addEventListener("click", closeDrawerEditor));
-    wrap.addEventListener("click", (e) => { if (e.target === wrap) closeDrawerEditor(); });
+  /* ---------- الدرج وعدد الاسكرينات: مكان واحد بس فوق القسم ---------- */
+  const DRW = { device: null };
 
-    const drawerInput = wrap.querySelector("#scrDrDrawer");
-    const qtyInput = wrap.querySelector("#scrDrQty");
-    wrap.querySelector("#scrDrSave").addEventListener("click", async () => {
-      const btn = wrap.querySelector("#scrDrSave");
-      const msg = wrap.querySelector("#scrDrMsg");
-      btn.disabled = true;
-      try {
-        const res = await apiFetch("api/screens.php?action=device_drawer", {
-          method: "POST",
-          json: {
-            device_id: id,
-            drawer: drawerInput.value.trim(),
-            quantity: Math.max(0, Number(qtyInput.value || 0)),
-          }
-        });
-        // الكارت يتحدّث في مكانه
-        const card = document.querySelector(`.scr-dev-card[data-dev="${id}"]`);
-        const badge = card ? card.querySelector("[data-dev-drawer]") : null;
-        if (badge) {
-          badge.className = "scr-dev-drawer";
-          badge.innerHTML = `<i class="fa-solid fa-box-open"></i>
-            <span>${esc(res.drawer || tr("من غير درج", "no drawer"))}</span>
-            <em>${Number(res.quantity) || 0} ${tr("اسكرينة", "screens")}</em>`;
-        }
-        const inList = (BRW.devices || []).find(x => Number(x.id) === id);
-        if (inList) {
-          inList.glasses = [{
-            glass_no: res.glass_no,
-            shelf: res.shelf || "",
-            drawer: res.drawer || "",
-            quantity: Number(res.quantity) || 0,
-          }];
-        }
-        closeDrawerEditor();
-        showToast(res.message || tr("الدرج اتسجل", "Drawer saved"));
-      } catch (err) {
-        msg.textContent = err.message;
-      } finally {
-        btn.disabled = false;
-      }
-    });
-    if (drawerInput) { drawerInput.focus(); drawerInput.select(); }
+  /** يختار الجهاز من الكارت (📦) ويملا لوحة الدرج فوق */
+  function pickDrawerDevice(dev) {
+    if (!dev || !dev.id) return;
+    DRW.device = dev;
+    const bar = document.getElementById("scrDrawerBar");
+    if (bar) {
+      bar.classList.add("is-armed");
+      if (typeof bar.scrollIntoView === "function") bar.scrollIntoView({ block: "nearest" });
+    }
+    const nameEl = document.getElementById("scrDrawerName");
+    const qtyEl = document.getElementById("scrDrawerQty");
+    const msg = document.getElementById("scrDrawerMsg");
+    const g = (dev.glasses || [])[0] || {};
+    if (nameEl) nameEl.value = String(g.drawer || dev.drawer || "");
+    if (qtyEl) qtyEl.value = String(Number(g.quantity !== undefined && g.quantity !== null ? g.quantity : (dev.quantity || 0)) || 0);
+    if (msg) msg.textContent = tr(`الدرج بيتسجل على «${dev.model_name || dev.label || ""}» — وكل هاتف بنفس الدرج هيبقى معاه في نفس المجموعة.`,
+                                  `Saving for "${dev.model_name || dev.label || ""}" — every phone with the same drawer joins its group.`);
+    paintDrawerPick();
+    if (nameEl) { nameEl.focus(); nameEl.select(); }
   }
 
-  function closeDrawerEditor() {
-    document.getElementById("scrDrawerEditor")?.remove();
+  /** شريحة الجهاز المختار جوه اللوحة */
+  function paintDrawerPick() {
+    const box = document.getElementById("scrDrawerPick");
+    if (!box) return;
+    if (!DRW.device) {
+      box.innerHTML = `<span class="scr-drawerpick-chip is-empty"><i class="fa-solid fa-hand-pointer"></i> ${tr("اختار جهاز بالـ 📦", "Pick a phone with 📦")}</span>`;
+      return;
+    }
+    const d = DRW.device;
+    box.innerHTML = `<span class="scr-drawerpick-chip">
+        <i class="fa-solid fa-mobile-screen"></i> ${esc(d.model_name || d.label || "")}
+        <button type="button" data-pick-clear title="${tr("إلغاء الاختيار", "Clear")}"><i class="fa-solid fa-xmark"></i></button>
+      </span>`;
+    box.querySelector("[data-pick-clear]")?.addEventListener("click", () => {
+      DRW.device = null;
+      const msg = document.getElementById("scrDrawerMsg");
+      if (msg) msg.textContent = tr("اختار الجهاز من الكروت بالـ 📦 الأول، بعدين اكتب الدرج والعدد.", "Pick a phone from the cards with 📦 first, then type the drawer and the count.");
+      paintDrawerPick();
+    });
+  }
+
+  /** حفظ واحد: الدرج + العدد على الجهاز المختار، وبعدين نعيد رسم المجموعات */
+  async function saveDrawerPanel() {
+    const btn = document.getElementById("scrDrawerSave");
+    const msg = document.getElementById("scrDrawerMsg");
+    if (!DRW.device || !DRW.device.id) {
+      if (msg) msg.textContent = tr("اختار جهاز من الكروت الأول (زرار 📦).", "Pick a phone from the cards first (📦).");
+      return;
+    }
+    const drawer = (document.getElementById("scrDrawerName")?.value || "").trim();
+    const quantity = Math.max(0, Number(document.getElementById("scrDrawerQty")?.value || 0));
+    if (btn) btn.disabled = true;
+    try {
+      const res = await apiFetch("api/screens.php?action=device_drawer", {
+        method: "POST",
+        json: { device_id: Number(DRW.device.id), drawer: drawer, quantity: quantity }
+      });
+      showToast(res.message || tr("الدرج اتسجل", "Drawer saved"));
+      if (msg) msg.textContent = tr("اتحفظ ✔ — المجموعات اتحدّثت.", "Saved ✔ — groups refreshed.");
+      // الجهاز المختار ياخد الدرج والعدد الجديد في الذاكرة كمان (لو ضغط حفظ تاني على طول)
+      const g = { drawer: res.drawer || drawer, quantity: Number(res.quantity) || quantity, glass_no: res.glass_no };
+      DRW.device = Object.assign({}, DRW.device, { glasses: [g], drawer: g.drawer, quantity: g.quantity });
+      paintDrawerPick();
+      const keepId = Number(DRW.device.id);
+      await refreshScreensView();
+      // بعد إعادة الرسم الكارت بقى نسخة جديدة — نختار منه تاني
+      const again = (BRW.devices || []).find(x => Number(x.id) === keepId);
+      if (again) DRW.device = again;
+    } catch (err) {
+      if (msg) msg.textContent = err.message;
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function initDrawerPanel() {
+    const save = document.getElementById("scrDrawerSave");
+    const qty = document.getElementById("scrDrawerQty");
+    const nameEl = document.getElementById("scrDrawerName");
+    if (save) save.addEventListener("click", saveDrawerPanel);
+    [nameEl, qty].forEach(el => el && el.addEventListener("keydown", e => {
+      if (e.key === "Enter") { e.preventDefault(); saveDrawerPanel(); }
+    }));
+    paintDrawerPick();
   }
 
   /**
@@ -3137,13 +3172,12 @@
         head.innerHTML = `<strong>${label}</strong><span>${BRW.total} ${tr("جهاز", "devices")} · ${tr("صفحة", "page")} ${BRW.page}/${BRW.pages}</span>`;
       }
       showToast(res.message || tr("اتمسح نهائيًا", "Deleted for good"));
-      if (!document.querySelector("#scrBrandDevices .scr-dev-card")) {
-        // الصفحة بقت فاضية → نرجع صفحة لورا أو نعيد تحميل
-        if (BRW.page > 1) loadBrandDevices(BRW.page - 1);
-        else loadBrandDevices(1);
+      if (DRW.device && Number(DRW.device.id) === id) {
+        DRW.device = null;
+        paintDrawerPick();
       }
-      // ماركة بقت فاضية؟ نحدّث الشريط برضه
-      loadBrandList().catch(() => {});
+      // المجموعات بتترتب من جديد (المجموعة اللي فضيت بتختفي)
+      await refreshScreensView();
     } catch (err) {
       showToast(err.message, true);
     }
@@ -3547,6 +3581,8 @@
 
     /* مستعرض الأجهزة: الماركات على الشريط + أول ماركة مفتوحة */
     paintBrandOptions();
+    /* الدرج وعدد الاسكرينات: مكان واحد بس — الشريط اللي فوق المجموعات */
+    initDrawerPanel();
 
     /* تجهيز الصور في الخلفية مرة واحدة كل فتحة — مش بيستنّى ومش بيعطّل أي حاجة.
        لو السيرفر مش مسموح له بالاتصال الخارجي، بيفضل يرجّع بسرعة وخلاص. */

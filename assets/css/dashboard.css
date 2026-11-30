@@ -4085,3 +4085,67 @@ html[dir="rtl"] .sidebar-edge-btn {
 .scr-dev-noshelf { background: #fff7ed; color: #b45309; }
 .scr-dev-noshelf:hover { background: #ffedd5; border-color: #fbbf24; }
 .scr-modal--slim { max-width: 360px; }
+
+/* ============================================================
+   R23 — مجموعات الدارج: الدرج والعدد مرة واحدة لكل مجموعة،
+   والهواتف بصورها بس جوه المجموعة.
+   ============================================================ */
+#scrGroups { display: flex; flex-direction: column; gap: 10px; max-height: 470px; overflow-y: auto; }
+
+.scr-group {
+  border: 1px solid #e6eef0; border-radius: 14px; background: #fcfeff;
+  padding: 7px 9px 9px;
+}
+.scr-group.is-focus { border-color: #0d9297; box-shadow: 0 0 0 2px rgba(13,146,151,.12); background: #f6fdfd; }
+.scr-group.is-nodrawer { background: #fbfcfd; border-style: dashed; }
+
+.scr-group-head {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 2px 2px 7px; border-bottom: 1px solid #eef4f5; margin-bottom: 7px;
+}
+.scr-group-drawer {
+  display: inline-flex; align-items: center; gap: 5px;
+  background: #e6f7f7; color: var(--db-teal-800, #0d9297);
+  border: 1px solid #bfe6e7; border-radius: 999px;
+  padding: 3px 10px; font-weight: 900; font-size: .82rem;
+  max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.scr-group-count {
+  display: inline-flex; align-items: center; gap: 5px;
+  background: #fff7e6; color: #92500a; border: 1px solid #f6dfb4;
+  border-radius: 999px; padding: 3px 10px; font-weight: 900; font-size: .78rem;
+}
+.scr-group-devcount { margin-inline-start: auto; color: var(--db-muted, #64748b); font-weight: 800; font-size: .74rem; }
+.scr-group-phones { gap: 7px; }
+.scr-group.is-nodrawer .scr-group-drawer { background: #f1f5f9; color: #64748b; border-color: #e2e8f0; }
+
+/* الهاتف اللي بحثت عنه: أول واحد في المجموعة وبإطار واضح */
+.scr-dev-card.is-focus { border-color: #0d9297; box-shadow: 0 0 0 2px rgba(13,146,151,.18); background: #f4fdfd; }
+
+/* ---------- شريط الدرج الوحيد فوق المجموعات ---------- */
+.scr-drawerbar {
+  border: 1px solid #d7ecee; border-radius: 14px; background: linear-gradient(180deg, #f7fdfd, #fff);
+  padding: 9px 11px; margin: 8px 0 10px;
+}
+.scr-drawerbar.is-armed { border-color: #0d9297; box-shadow: 0 0 0 2px rgba(13,146,151,.12); }
+.scr-drawerbar-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 7px; }
+.scr-drawerbar-head strong { color: var(--db-teal-800, #0d9297); font-size: .86rem; font-weight: 900; }
+.scr-drawerbar-body { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.scr-drawerbar-body .form-control { max-width: 180px; }
+.scr-drawerbar-pick { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.scr-drawerpick-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  background: #e6f7f7; color: #0f172a; border: 1px solid #bfe6e7;
+  border-radius: 999px; padding: 4px 10px; font-weight: 800; font-size: .78rem;
+}
+.scr-drawerpick-chip.is-empty { background: #f8fafc; color: #64748b; border-color: #e2e8f0; }
+.scr-drawerpick-chip button {
+  border: 0; background: transparent; color: #64748b; cursor: pointer; padding: 0 2px; line-height: 1;
+}
+.scr-drawerpick-chip button:hover { color: #dc2626; }
+
+@media (max-width: 620px) {
+  .scr-drawerbar-body .form-control { max-width: 100%; flex: 1 1 120px; }
+  .scr-group-drawer { max-width: 100%; }
+}
+.scr-group-drawer .scr-group-part { font-style: normal; font-weight: 700; opacity: .75; font-size: .72rem; }

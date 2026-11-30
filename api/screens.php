@@ -1976,10 +1976,70 @@ if ($method === 'GET') {
         $cnt = $pdo->prepare('SELECT COUNT(*) FROM device_models d WHERE ' . implode(' AND ', $where));
         $cnt->execute(array_slice($params, 0, count($params) - 2));
         $total = (int)$cnt->fetchColumn();
+        // مجموعة الجهاز اللي بحثت عنه: كل اللي معاه في نفس الدرج، وهو أول واحد
+        $focusGroup = null;
+        $focusId = (int)($out[0]['id'] ?? 0);
+        if ($focusId > 0) {
+            $drawerOfFirst = '';
+            foreach (($out[0]['glasses'] ?? []) as $g) {
+                if (trim((string)($g['drawer'] ?? '')) !== '') {
+                    $drawerOfFirst = trim((string)$g['drawer']);
+                    break;
+                }
+            }
+            if ($drawerOfFirst !== '') {
+                $mates = [];
+                $qs = $pdo->prepare("
+                    SELECT d.id FROM device_models d
+                    INNER JOIN device_glass_map m ON m.device_id = d.id
+                    INNER JOIN screen_glasses g ON g.glass_no = m.glass_no
+                    WHERE d.is_active = 1 AND LOWER(TRIM(g.drawer_label)) = LOWER(?)
+                    LIMIT 60
+                ");
+                $qs->execute([$drawerOfFirst]);
+                $mateIds = array_map('intval', $qs->fetchAll(PDO::FETCH_COLUMN));
+                if ($mateIds) {
+                    $in = implode(',', $mateIds);
+                    $ms = $pdo->query("SELECT d.id, d.brand, d.model_name, d.image_url, d.image_slug, d.image_alt,
+                                              g.drawer_label, g.total_qty, m.glass_no
+                                       FROM device_models d
+                                       LEFT JOIN device_glass_map m ON m.device_id = d.id
+                                       LEFT JOIN screen_glasses g ON g.glass_no = m.glass_no
+                                       WHERE d.id IN ($in)
+                                       ORDER BY (d.id = $focusId) DESC, d.model_name ASC");
+                    foreach ($ms->fetchAll() as $m) {
+                        $mm = $m;
+                        $mm['image_real'] = deviceImageSlugFromCatalog((string)($m['image_slug'] ?? ''));
+                        $mates[] = [
+                            'id' => (int)$m['id'],
+                            'brand' => (string)$m['brand'],
+                            'model_name' => (string)$m['model_name'],
+                            'label' => labelForModel($m),
+                            'image' => deviceImageSrc($mm),
+                            'image_manual' => deviceManualImage($mm),
+                            'glass_no' => (int)($m['glass_no'] ?? 0),
+                            'drawer' => trim((string)($m['drawer_label'] ?? '')),
+                            'quantity' => (int)($m['total_qty'] ?? 0),
+                        ];
+                    }
+                }
+                $focusQty = 0;
+                foreach ($mates as $mm) {
+                    $focusQty = max($focusQty, (int)($mm['quantity'] ?? 0));
+                }
+                $focusGroup = [
+                    'drawer' => $drawerOfFirst,
+                    'quantity' => $focusQty,
+                    'count' => count($mates),
+                    'devices' => $mates,
+                ];
+            }
+        }
         jsonResponse([
             'ok' => true,
             'query' => $q,
             'devices' => $out,
+            'focus' => $focusGroup,
             'total' => $total,
             'page' => $page,
             'per_page' => $per,
@@ -1987,12 +2047,16 @@ if ($method === 'GET') {
         ]);
     }
 
-    /** كل أجهزة ماركة واحدة، بالصفحات، وكل جهاز جاي مع رقم زجاجته ورفّه */
+    /**
+     * كل أجهزة ماركة واحدة، مقسّمة مجموعات بالدرج.
+     * الصفحات على المجموعات مش على الأجهزة: المجموعة بتيجي كاملة في صفحة واحدة
+     * (عشان كل هواتف نفس الدرج يفضلوا مع بعض)، والحد الأقصى ١٢ كارت في الصفحة.
+     */
     if ($action === 'brand_devices') {
         $brand = trim((string)($_GET['brand'] ?? ''));
         $q = trim((string)($_GET['q'] ?? ''));
         $page = max(1, (int)($_GET['page'] ?? 1));
-        $per = min(120, max(12, (int)($_GET['per_page'] ?? 48)));
+        $per = min(120, max(6, (int)($_GET['per_page'] ?? 12)));
         if ($brand === '') {
             jsonResponse(['ok' => false, 'error' => $en ? 'Pick a brand.' : 'اختار ماركة.'], 400);
         }
@@ -2011,7 +2075,7 @@ if ($method === 'GET') {
             . implode(' AND ', $where)
             // اللي عندنا له زجاجة بيظهر الأول، وبعده الأجهزة (مش التابلت) بالاسم
             . ' ORDER BY (EXISTS (SELECT 1 FROM device_glass_map m2 WHERE m2.device_id = d.id)) DESC,'
-            . " (d.device_kind = 'tablet') ASC, d.model_name ASC LIMIT " . $per . ' OFFSET ' . (($page - 1) * $per));
+            . " (d.device_kind = 'tablet') ASC, d.model_name ASC");
         $stmt->execute($params);
         $rows = $stmt->fetchAll();
         $out = [];
@@ -2054,14 +2118,125 @@ if ($method === 'GET') {
                 ];
             }
         }
+        // المجموعات: كل درج = مجموعة، وباقي الأجهزة في مجموعة «من غير درج» في الآخر
+        $grouped = [];
+        foreach ($out as $dev) {
+            $drawer = '';
+            $qty = 0;
+            foreach (($dev['glasses'] ?? []) as $g) {
+                if (trim((string)($g['drawer'] ?? '')) !== '') {
+                    $drawer = trim((string)$g['drawer']);
+                    $qty = (int)($g['quantity'] ?? 0);
+                    break;
+                }
+            }
+            $key = $drawer !== '' ? 'd:' . mb_strtolower($drawer, 'UTF-8') : 'x:';
+            if (!isset($grouped[$key])) {
+                $grouped[$key] = ['drawer' => $drawer, 'quantity' => $qty, 'count' => 0, 'devices' => []];
+            } else {
+                // نفس الدرج بيتسجل على أكتر من زجاجة؟ العدد واحد للدرج — ناخد الأكبر
+                $grouped[$key]['quantity'] = max((int)$grouped[$key]['quantity'], $qty);
+            }
+            $grouped[$key]['count']++;
+            $grouped[$key]['devices'][] = [
+                'id' => $dev['id'], 'brand' => $dev['brand'], 'model_name' => $dev['model_name'],
+                'label' => $dev['label'], 'image' => $dev['image'], 'image_manual' => $dev['image_manual'],
+                'glass_no' => (int)($dev['glass_numbers'][0] ?? 0), 'drawer' => $drawer, 'quantity' => $qty,
+            ];
+        }
+        $allGroups = [];
+        $noDrawer = null;
+        foreach ($grouped as $g) {
+            if ($g['drawer'] !== '') $allGroups[] = $g;
+            else $noDrawer = $g;
+        }
+        usort($allGroups, fn($a, $b) => strnatcasecmp($a['drawer'], $b['drawer']));
+        if ($noDrawer !== null) $allGroups[] = $noDrawer;
+
+        // صفحات على المجموعات: أي مجموعة تبدأ في الصفحة تكمّل فيها لآخرها.
+        // المجموعة الأكبر من صفحة كاملة (زي ماركة كلها من غير درج) هي اللي بتتقسم،
+        // وبتاخد أول جزء منها المساحة الفاضلة في الصفحة الحالية.
+        $pagesList = [];
+        $curChunk = [];
+        $curCards = 0;
+        $flush = function () use (&$pagesList, &$curChunk, &$curCards) {
+            if ($curChunk) {
+                $pagesList[] = $curChunk;
+                $curChunk = [];
+                $curCards = 0;
+            }
+        };
+        foreach ($allGroups as $g) {
+            $n = (int)$g['count'];
+            if ($n <= $per) {
+                if ($curChunk && $curCards + $n > $per) $flush();
+                $curChunk[] = $g;
+                $curCards += $n;
+                continue;
+            }
+            // مجموعة كبيرة: تتقسم على صفحات، والجزء الأول يكمل الصفحة الحالية
+            $remainder = $g['devices'];
+            $bigKey = $g['drawer'] !== '' ? 'd:' . mb_strtolower($g['drawer'], 'UTF-8') : 'x:';
+            while ($remainder) {
+                $room = $per - $curCards;
+                if ($room <= 0) $flush();
+                $room = $per - $curCards;
+                $slice = array_splice($remainder, 0, $room);
+                $gg = $g;
+                $gg['devices'] = $slice;
+                $gg['count'] = count($slice);
+                $gg['split_key'] = $bigKey;
+                $curChunk[] = $gg;
+                $curCards += count($slice);
+                if ($remainder) $flush();
+            }
+        }
+        $flush();
+        $pages = max(1, count($pagesList));
+        if ($page > $pages) $page = $pages;
+        $groupsOut = $pagesList[$page - 1] ?? [];
+        // ترقيم الأجزاء للمجموعة اللي اتقسمت: (١/٣) (٢/٣) …
+        $partTotals = [];
+        foreach ($pagesList as $pg) {
+            foreach ($pg as $gg) {
+                if (!isset($gg['split_key'])) continue;
+                $partTotals[$gg['split_key']] = ($partTotals[$gg['split_key']] ?? 0) + 1;
+            }
+        }
+        $partSeen = [];
+        foreach ($pagesList as $pi => $pg) {
+            foreach ($pg as $gi => $gg) {
+                if (!isset($gg['split_key'])) continue;
+                $k = $gg['split_key'];
+                $partSeen[$k] = ($partSeen[$k] ?? 0) + 1;
+                if (isset($pagesList[$pi][$gi])) {
+                    $pagesList[$pi][$gi]['part'] = $partSeen[$k];
+                    $pagesList[$pi][$gi]['parts'] = $partTotals[$k];
+                }
+            }
+        }
+        $groupsOut = $pagesList[$page - 1] ?? [];
+        // الأجهزة اللي في الصفحة دي بس — مش الماركة كلها
+        $pageDevices = [];
+        $seen = [];
+        foreach ($groupsOut as $gg) {
+            foreach (($gg['devices'] ?? []) as $pd) {
+                if (!isset($seen[(int)$pd['id']])) {
+                    $seen[(int)$pd['id']] = true;
+                    $pageDevices[] = $pd;
+                }
+            }
+        }
         jsonResponse([
             'ok' => true,
             'brand' => $brand,
-            'devices' => $out,
+            // الأجهزة الظاهرة في الصفحة دي (نفس اللي في المجموعات)
+            'devices' => $pageDevices,
+            'groups' => $groupsOut,
             'total' => $total,
             'page' => $page,
             'per_page' => $per,
-            'pages' => max(1, (int)ceil($total / $per)),
+            'pages' => $pages,
         ]);
     }
 
@@ -2723,6 +2898,85 @@ if ($action === 'save_device') {
         ],
         'message' => $en ? 'Device updated.' : 'الجهاز اتعدّل.',
     ]);
+}
+
+/**
+ * مجموعات الدارج: كل درج = مجموعة، وجواه الهواتف اللي اسكرينتها فيه.
+ * بيرجّع [{drawer, quantity, glass_no, devices:[...]}] — عشان يبانوا مجموعات
+ * بصورهم، واللي ملوش درج يبان لوحده في الآخر.
+ */
+function drawerGroups(PDO $pdo, string $brand = '', bool $withDevices = true): array
+{
+    $where = ["d.is_active = 1"];
+    $params = [];
+    if ($brand !== '') {
+        $where[] = 'LOWER(d.brand) = LOWER(?)';
+        $params[] = $brand;
+    }
+    $rows = [];
+    try {
+        $st = $pdo->prepare('
+            SELECT d.id, d.brand, d.model_name, d.image_url, d.image_slug, d.image_alt,
+                   m.glass_no, g.drawer_label, g.shelf_code, g.total_qty, g.label AS glass_label
+            FROM device_models d
+            LEFT JOIN device_glass_map m ON m.device_id = d.id
+            LEFT JOIN screen_glasses g ON g.glass_no = m.glass_no
+            WHERE ' . implode(' AND ', $where) . '
+            ORDER BY d.brand ASC, d.model_name ASC
+        ');
+        $st->execute($params);
+        $rows = $st->fetchAll();
+    } catch (Throwable $e) {
+        return [];
+    }
+
+    $groups = [];
+    foreach ($rows as $r) {
+        $drawer = trim((string)($r['drawer_label'] ?? ''));
+        $key = $drawer !== '' ? 'd:' . mb_strtolower($drawer, 'UTF-8') : 'x:';
+        if (isset($groups[$key])) {
+            $groups[$key]['quantity'] = max((int)$groups[$key]['quantity'], (int)($r['total_qty'] ?? 0));
+        }
+        if (!isset($groups[$key])) {
+            $groups[$key] = [
+                'drawer' => $drawer,
+                'quantity' => (int)($r['total_qty'] ?? 0),
+                'shelf' => trim((string)($r['shelf_code'] ?? '')),
+                'glass_no' => (int)($r['glass_no'] ?? 0),
+                'count' => 0,
+                'devices' => [],
+            ];
+        }
+        $groups[$key]['count']++;
+        if ($withDevices) {
+            $rr = $r;
+            $rr['image_real'] = deviceImageSlugFromCatalog((string)($r['image_slug'] ?? ''));
+            $groups[$key]['devices'][] = [
+                'id' => (int)$r['id'],
+                'brand' => (string)$r['brand'],
+                'model_name' => (string)$r['model_name'],
+                'label' => labelForModel($r),
+                'image' => deviceImageSrc($rr),
+                'image_manual' => deviceManualImage($rr),
+                'image_slug' => (string)($r['image_slug'] ?? ''),
+                'glass_no' => (int)($r['glass_no'] ?? 0),
+                'drawer' => $drawer,
+                'quantity' => (int)($r['total_qty'] ?? 0),
+            ];
+        }
+    }
+    // اللي عليه درج الأول، وبعده اللي ملوش درج
+    $with = [];
+    $without = [];
+    foreach ($groups as $g) {
+        if ($g['drawer'] !== '') {
+            $with[] = $g;
+        } else {
+            $without[] = $g;
+        }
+    }
+    usort($with, fn($a, $b) => strnatcasecmp($a['drawer'], $b['drawer']));
+    return array_merge($with, $without);
 }
 
 /**
