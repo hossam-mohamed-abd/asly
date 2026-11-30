@@ -3993,3 +3993,63 @@ html[dir="rtl"] .sidebar-edge-btn {
 }
 .scr-pager-num.is-active { background: var(--db-teal-800, #0d9297); color: #fff; border-color: transparent; }
 .scr-pager-gap { color: var(--db-muted, #64748b); padding: 0 2px; }
+
+/* ---------- قسم الأجهزة: الماركات في قايمة صغيرة جمب البحث ---------- */
+.scr-search-row--brands { display: flex; gap: 10px; align-items: stretch; flex-wrap: wrap; }
+.scr-brand-picker { position: relative; flex: 0 0 auto; }
+.scr-brand-toggle {
+  display: inline-flex; align-items: center; gap: 8px; height: 100%; min-height: 44px;
+  padding: 0 14px; border-radius: 12px; border: 1px solid #dfe8ee; background: #fff;
+  font-weight: 900; font-size: 0.85rem; color: var(--db-teal-800, #0d9297); cursor: pointer;
+  transition: border-color .15s, box-shadow .15s;
+}
+.scr-brand-toggle:hover { border-color: var(--db-teal-800, #0d9297); }
+.scr-brand-caret { font-size: 0.7rem; transition: transform .15s; color: #94a3b8; }
+.scr-brand-picker.is-open .scr-brand-caret { transform: rotate(180deg); }
+.scr-brand-menu {
+  display: none; position: absolute; z-index: 60; top: calc(100% + 6px); inset-inline-start: 0;
+  width: 262px; max-height: 320px; overflow-y: auto; background: #fff;
+  border: 1px solid #e2e8f0; border-radius: 14px; box-shadow: 0 16px 40px rgba(15, 23, 42, .16);
+  padding: 6px;
+}
+.scr-brand-picker.is-open .scr-brand-menu { display: block; }
+.scr-brand-item {
+  display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 10px; border: 0; border-radius: 10px; background: transparent; cursor: pointer;
+  font-size: 0.84rem; font-weight: 800; color: #334155; text-align: start;
+}
+.scr-brand-item:hover { background: #f1f7f7; }
+.scr-brand-item em { font-style: normal; font-size: 0.72rem; color: #94a3b8; font-weight: 700; }
+.scr-brand-item.is-active { background: var(--db-teal-800, #0d9297); color: #fff; }
+.scr-brand-item.is-active em { color: #d1faf5; }
+.scr-brand-empty { display: block; padding: 10px; color: #94a3b8; font-size: 0.8rem; }
+
+/* ---------- نافذة تعديل الجهاز ---------- */
+.scr-modal-back {
+  position: fixed; inset: 0; z-index: 900; background: rgba(15, 23, 42, .45);
+  display: flex; align-items: center; justify-content: center; padding: 16px;
+}
+.scr-modal {
+  width: 100%; max-width: 430px; background: #fff; border-radius: 18px; overflow: hidden;
+  box-shadow: 0 24px 60px rgba(2, 6, 23, .3); display: flex; flex-direction: column; max-height: 92vh;
+}
+.scr-modal-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 14px 16px; border-bottom: 1px solid #eef2f6; font-size: 0.95rem; color: #0f172a;
+}
+.scr-modal-x { border: 0; background: transparent; color: #94a3b8; cursor: pointer; font-size: 1rem; }
+.scr-modal-body { padding: 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+.scr-ed-preview { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.scr-ed-preview img {
+  width: 116px; height: 116px; object-fit: contain; background: #f4f9f9; border-radius: 14px;
+  border: 1px solid #eef2f6;
+}
+.scr-ed-preview span { font-size: 0.7rem; color: #94a3b8; font-weight: 700; }
+.scr-ed-field { display: flex; flex-direction: column; gap: 5px; }
+.scr-ed-field > span { font-size: 0.78rem; font-weight: 800; color: #475569; }
+.scr-ed-field small { font-size: 0.7rem; color: #94a3b8; font-weight: 600; line-height: 1.5; }
+.scr-modal-foot {
+  display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid #eef2f6;
+  background: #fbfdfd;
+}
+.scr-add-inline--simple .scr-add-fields { align-items: center; }

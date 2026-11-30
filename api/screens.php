@@ -15,7 +15,7 @@ $GLOBALS['ASLY_IS_ADMIN'] = $isAdmin;
 $GLOBALS['ASLY_PDO'] = $pdo;
 $writeActions = ['save', 'adjust', 'delete', 'move', 'save_model', 'save_type', 'delete_type', 'link_devices', 'unlink_device', 'save_size', 'add_existing_size', 'delete_size',
     'save_glass', 'delete_glass', 'assign_glass', 'unassign_glass', 'link_glass_screen',
-    'set_qty', 'set_shelf', 'rename_glass', 'merge_glass', 'delete_device'];
+    'set_qty', 'set_shelf', 'rename_glass', 'merge_glass', 'delete_device', 'save_device'];
 if (in_array($action, $writeActions, true)) {
     requireAdminApi();
 }
@@ -1967,7 +1967,8 @@ if ($method === 'GET') {
                     'device_kind' => (string)($r['device_kind'] ?? 'phone'),
                     'screen_inch' => $r['screen_inch'] !== null ? (float)$r['screen_inch'] : null,
                     'image' => deviceImageSrc($r),
-                        'slug' => (string)($r['image_slug'] ?? ''),
+                    'image_manual' => preg_match('#^https?://#i', trim((string)($r['image_url'] ?? ''))) ? trim((string)$r['image_url']) : '',
+                    'slug' => (string)($r['image_slug'] ?? ''),
                     'glass_numbers' => array_map(fn($g) => $g['glass_no'], $map[(int)$r['id']] ?? []),
                     'glasses' => $map[(int)$r['id']] ?? [],
                 ];
@@ -2568,6 +2569,79 @@ if ($action === 'delete_device') {
         'message' => $en
             ? 'Deleted for good: ' . ($gone['brand'] ?? '') . ' ' . ($gone['model_name'] ?? '')
             : 'اتمسح نهائيًا: ' . ($gone['brand'] ?? '') . ' ' . ($gone['model_name'] ?? ''),
+    ]);
+}
+
+/**
+ * تعديل جهاز: الاسم، الماركة، أو صورة من لينك (جوجل درايف/أي لينك مباشر).
+ * مبني على نفس الفكرة: الأدمن مش محتاج يرفع صور — بيحطّ لينك وخلاص.
+ */
+if ($action === 'save_device') {
+    $id = (int)($input['id'] ?? 0);
+    if ($id <= 0) {
+        jsonResponse(['ok' => false, 'error' => $en ? 'Device id is required.' : 'معرف الجهاز مطلوب.'], 400);
+    }
+    $st = $pdo->prepare('SELECT * FROM device_models WHERE id = ? LIMIT 1');
+    $st->execute([$id]);
+    $dev = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$dev) {
+        jsonResponse(['ok' => false, 'error' => $en ? 'Device not found.' : 'الجهاز مش موجود.'], 404);
+    }
+
+    $brand = trim((string)($input['brand'] ?? $dev['brand']));
+    $model = trim((string)($input['model_name'] ?? $dev['model_name']));
+    if ($brand === '' || $model === '') {
+        jsonResponse(['ok' => false, 'error' => $en ? 'Brand and model are required.' : 'الماركة والاسم مطلوبين.'], 400);
+    }
+
+    // اسم جديد لماركة/موديل تاني؟ لازم نتأكد مفيش تكرار
+    $dup = $pdo->prepare('SELECT id FROM device_models WHERE LOWER(brand) = LOWER(?) AND LOWER(model_name) = LOWER(?) AND id <> ? LIMIT 1');
+    $dup->execute([$brand, $model, $id]);
+    if ((int)$dup->fetchColumn() > 0) {
+        jsonResponse(['ok' => false, 'error' => $en ? 'There is already a device with that name.' : 'فيه جهاز بنفس الاسم ده بالفعل.'], 409);
+    }
+
+    // الصورة: لينك مباشر، أو فاضي = نرجّع الصورة التلقائية
+    $imageUrl = trim((string)($input['image_url'] ?? ''));
+    $hasImageCol = true;
+    try {
+        $pdo->query('SELECT image_url FROM device_models LIMIT 1');
+    } catch (Throwable $e) {
+        $hasImageCol = false;
+    }
+    if ($hasImageCol) {
+        $sets = ['brand = ?', 'model_name = ?', 'search_key = ?'];
+        $vals = [$brand, $model, mb_strtolower($brand . ' ' . $model, 'UTF-8')];
+        if ($imageUrl !== '') {
+            if (!preg_match('#^https?://#i', $imageUrl)) {
+                jsonResponse(['ok' => false, 'error' => $en ? 'The photo must be a direct link starting with http(s).' : 'لينك الصورة لازم يبدأ بـ http(s).'], 400);
+            }
+            $sets[] = 'image_url = ?';
+            $vals[] = $imageUrl;
+        } else {
+            $sets[] = 'image_url = ?';
+            $vals[] = null;
+        }
+        $vals[] = $id;
+        $pdo->prepare('UPDATE device_models SET ' . implode(', ', $sets) . ' WHERE id = ?')->execute($vals);
+    } else {
+        $pdo->prepare('UPDATE device_models SET brand = ?, model_name = ?, search_key = ? WHERE id = ?')
+            ->execute([$brand, $model, mb_strtolower($brand . ' ' . $model, 'UTF-8'), $id]);
+    }
+
+    $after = $pdo->prepare('SELECT * FROM device_models WHERE id = ? LIMIT 1');
+    $after->execute([$id]);
+    $row = $after->fetch(PDO::FETCH_ASSOC) ?: [];
+    jsonResponse([
+        'ok' => true,
+        'saved' => true,
+        'device' => [
+            'id' => $id,
+            'brand' => (string)($row['brand'] ?? $brand),
+            'model_name' => (string)($row['model_name'] ?? $model),
+            'image' => deviceImageSrc($row),
+        ],
+        'message' => $en ? 'Device updated.' : 'الجهاز اتعدّل.',
     ]);
 }
 

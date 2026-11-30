@@ -218,6 +218,11 @@ function deviceImageUrlFor(array $row): string
     $slug  = deviceImageSafeSlug((string)($row['image_slug'] ?? ''));
 
     $local = trim((string)($row['image_url'] ?? ''));
+    // لينك الأدمن (جوجل درايف/أي صورة على النت) هو اللي يظهر على طول
+    if ($local !== '' && preg_match('#^https?://#i', $local)
+        && stripos($local, 'gsmarena.com') === false) {
+        return $local;
+    }
     if ($local !== '' && !preg_match('#^https?://#i', $local)) {
         return appUrl($local);
     }

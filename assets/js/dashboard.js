@@ -2561,7 +2561,7 @@
   const BRW = { brand: "", page: 1, q: "", brandList: [], devices: [], total: 0, pages: 1, search: "" };
 
   async function loadBrandList() {
-    const box = document.getElementById("scrBrandList");
+    const box = document.getElementById("scrBrandMenu");
     try {
       const res = await apiFetch("api/screens.php?action=brands");
       BRW.brandList = res.brands || [];
@@ -2573,10 +2573,9 @@
       const sel = document.getElementById("scrDevBrand");
       if (sel) {
         const cur = sel.value;
-        sel.innerHTML = `<option value="">${tr("اختار ماركة", "Pick a brand")}</option>` +
+        sel.innerHTML = `<option value="">${tr("اختار الماركة", "Pick the brand")}</option>` +
           BRW.brandList.map(b => `<option value="${esc(b.brand)}">${esc(b.brand)} (${b.total})</option>`).join("");
         if (cur) sel.value = cur;
-        else if (BRW.brand) sel.value = BRW.brand;
       }
       if (!BRW.search) await loadBrandDevices(1);
     } catch (_) {
@@ -2584,14 +2583,22 @@
     }
   }
 
+  /* الماركات بقت في قايمة صغيرة بتتفتح من الزرار اللي جمب البحث */
   function paintBrandList() {
-    const box = document.getElementById("scrBrandList");
+    const box = document.getElementById("scrBrandMenu");
+    const label = document.getElementById("scrBrandToggleLabel");
+    if (label) {
+      label.textContent = BRW.search
+        ? tr("كل الماركات", "All brands")
+        : (BRW.brand || tr("الماركات", "Brands"));
+    }
     if (!box) return;
+    const all = `<em>${BRW.brandList.reduce((n, b) => n + (Number(b.total) || 0), 0)}</em>`;
     box.innerHTML = BRW.brandList.map(b => `
-      <button type="button" class="scr-brand-chip${String(b.brand).toLowerCase() === String(BRW.brand).toLowerCase() ? " is-active" : ""}" data-brand="${esc(b.brand)}">
+      <button type="button" role="option" class="scr-brand-item${String(b.brand).toLowerCase() === String(BRW.brand).toLowerCase() ? " is-active" : ""}" data-brand="${esc(b.brand)}">
         <span>${esc(b.brand)}</span>
         <em>${b.total}</em>
-      </button>`).join("");
+      </button>`).join("") || `<span class="scr-brand-empty">${tr("مفيش ماركات", "No brands")}</span>`;
     box.querySelectorAll("[data-brand]").forEach(btn => {
       btn.addEventListener("click", async () => {
         BRW.brand = btn.getAttribute("data-brand");
@@ -2599,10 +2606,29 @@
         BRW.q = "";
         const search = document.getElementById("scrDeviceSearch");
         if (search) search.value = "";
+        closeBrandMenu();
         paintBrandList();
         await loadBrandDevices(1);
       });
     });
+    box.dataset.total = String(all);
+  }
+
+  function closeBrandMenu() {
+    const picker = document.getElementById("scrBrandPicker");
+    const toggle = document.getElementById("scrBrandToggle");
+    if (picker) picker.classList.remove("is-open");
+    if (toggle) toggle.setAttribute("aria-expanded", "false");
+  }
+
+  function openBrandMenu() {
+    const picker = document.getElementById("scrBrandPicker");
+    const toggle = document.getElementById("scrBrandToggle");
+    if (picker) picker.classList.add("is-open");
+    if (toggle) toggle.setAttribute("aria-expanded", "true");
+    // الحالي يبان في القايمة
+    const active = document.querySelector("#scrBrandMenu .scr-brand-item.is-active");
+    if (active && typeof active.scrollIntoView === "function") active.scrollIntoView({ block: "nearest" });
   }
 
   /** قسم ماركة واحدة: كروت فيها الصورة والاسم، وصفحات */
@@ -2630,6 +2656,12 @@
         btn.addEventListener("click", () => {
           const dev = BRW.devices.find(x => Number(x.id) === Number(btn.getAttribute("data-dev-setglass")));
           if (dev) linkDeviceToGlass(dev);
+        });
+      });
+      list.querySelectorAll("[data-dev-edit]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const dev = BRW.devices.find(x => Number(x.id) === Number(btn.getAttribute("data-dev-edit")));
+          if (dev) openDeviceEditor(dev);
         });
       });
       list.querySelectorAll("[data-dev-del]").forEach(btn => {
@@ -2681,6 +2713,9 @@
           <strong>${esc(d.model_name)}</strong>
           ${badge}
           <span class="scr-dev-actions">
+            <button type="button" class="btn btn-ghost btn-sm" data-dev-edit="${d.id}" title="${tr("عدّل الاسم أو الصورة", "Edit name or photo")}">
+              <i class="fa-solid fa-pen"></i> ${tr("تعديل", "Edit")}
+            </button>
             <button type="button" class="btn btn-ghost btn-sm" data-dev-setglass="${d.id}">
               <i class="fa-solid fa-link"></i> ${tr("اربطه", "Link")}
             </button>
@@ -2784,6 +2819,12 @@
           if (dev) linkDeviceToGlass({ id: dev.id, label: dev.label, brand: dev.brand, glass_numbers: [] });
         });
       });
+      list.querySelectorAll("[data-dev-edit]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const dev = rows.find(x => Number(x.id) === Number(btn.getAttribute("data-dev-edit")));
+          if (dev) openDeviceEditor({ id: dev.id, brand: dev.brand, model_name: dev.label, image: dev.image, image_manual: dev.image_manual });
+        });
+      });
       list.querySelectorAll("[data-dev-del]").forEach(btn => {
         btn.addEventListener("click", () => {
           const dev = rows.find(x => Number(x.id) === Number(btn.getAttribute("data-dev-del")));
@@ -2793,6 +2834,123 @@
     } catch (err) {
       list.innerHTML = `<p class="scr-hint">${esc(err.message)}</p>`;
     }
+  }
+
+  /**
+   * تعديل جهاز: الاسم، الماركة، أو صورة بلينك (جوجل درايف/أي لينك).
+   * مفيش رفع ملفات — الأدمن بيحطّ لينك وخلاص، ومفيش مساحة بتتاكل على السيرفر.
+   */
+  function openDeviceEditor(dev) {
+    const id = Number(dev && dev.id);
+    if (!id) return;
+    closeDeviceEditor();
+    const brands = (BRW.brandList || []).map(b => b.brand);
+    if (dev.brand && !brands.some(b => String(b).toLowerCase() === String(dev.brand).toLowerCase())) {
+      brands.unshift(dev.brand);
+    }
+    const wrap = document.createElement("div");
+    wrap.className = "scr-modal-back";
+    wrap.id = "scrDeviceEditor";
+    wrap.innerHTML = `
+      <div class="scr-modal" role="dialog" aria-modal="true">
+        <div class="scr-modal-head">
+          <strong><i class="fa-solid fa-pen"></i> ${tr("تعديل الجهاز", "Edit device")}</strong>
+          <button type="button" class="scr-modal-x" data-ed-close><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <div class="scr-modal-body">
+          <div class="scr-ed-preview">
+            <img id="scrEdPreview" src="${esc(dev.image || "")}" alt="">
+            <span>${tr("معاينة الصورة", "Photo preview")}</span>
+          </div>
+          <label class="scr-ed-field">
+            <span>${tr("الماركة", "Brand")}</span>
+            <select id="scrEdBrand" class="form-control">
+              ${brands.map(b => `<option value="${esc(b)}"${String(b).toLowerCase() === String(dev.brand || "").toLowerCase() ? " selected" : ""}>${esc(b)}</option>`).join("")}
+            </select>
+          </label>
+          <label class="scr-ed-field">
+            <span>${tr("اسم الموديل", "Model name")}</span>
+            <input type="text" id="scrEdModel" class="form-control" value="${esc(dev.model_name || "")}">
+          </label>
+          <label class="scr-ed-field">
+            <span>${tr("لينك الصورة (اختياري)", "Photo link (optional)")}</span>
+            <input type="url" id="scrEdImage" class="form-control" dir="ltr" placeholder="https://…" value="${esc(dev.image_manual || "")}">
+            <small class="scr-hint">${tr("حطّ لينك صورة من جوجل أو درايف مباشرة — مفيش رفع ملفات، فمفيش مساحة بتتاكل. سيبها فاضية عشان ترجع صورة الجهاز الأصلية.", "Paste a direct photo link — no uploads, so no server space is used. Leave empty to go back to the device's original photo.")}</small>
+          </label>
+          <p class="scr-hint" id="scrEdMsg"></p>
+        </div>
+        <div class="scr-modal-foot">
+          <button type="button" class="btn btn-ghost" data-ed-close>${tr("إلغاء", "Cancel")}</button>
+          <button type="button" class="btn btn-teal" id="scrEdSave"><i class="fa-solid fa-floppy-disk"></i> ${tr("حفظ", "Save")}</button>
+        </div>
+      </div>`;
+    document.body.appendChild(wrap);
+    wrap.querySelectorAll("[data-ed-close]").forEach(b => b.addEventListener("click", closeDeviceEditor));
+    wrap.addEventListener("click", (e) => { if (e.target === wrap) closeDeviceEditor(); });
+
+    const img = wrap.querySelector("#scrEdPreview");
+    const link = wrap.querySelector("#scrEdImage");
+    link.addEventListener("input", () => {
+      const v = link.value.trim();
+      img.src = v || dev.image || "";
+    });
+    img.addEventListener("error", () => {
+      img.src = devicePhDataUri(dev.model_name, dev.brand);
+    });
+
+    wrap.querySelector("#scrEdSave").addEventListener("click", async () => {
+      const btn = wrap.querySelector("#scrEdSave");
+      const msg = wrap.querySelector("#scrEdMsg");
+      const brand = wrap.querySelector("#scrEdBrand").value.trim();
+      const model = wrap.querySelector("#scrEdModel").value.trim();
+      const image = link.value.trim();
+      if (!brand || !model) {
+        msg.textContent = tr("الماركة والاسم مطلوبين.", "Brand and name are required.");
+        return;
+      }
+      btn.disabled = true;
+      try {
+        const res = await apiFetch("api/screens.php?action=save_device", {
+          method: "POST",
+          json: { id, brand, model_name: model, image_url: image }
+        });
+        const saved = res.device || {};
+        // نحدّث الكارت في مكانه — مفيش إعادة تحميل
+        const card = document.querySelector(`.scr-dev-card[data-dev="${id}"]`);
+        if (card) {
+          const strong = card.querySelector("figcaption strong");
+          if (strong) strong.textContent = saved.model_name || model;
+          const pic = card.querySelector("img.scr-dev-img");
+          if (pic && saved.image) {
+            pic.dataset.src = saved.image;
+            pic.dataset.ph = devicePhDataUri(saved.model_name || model, saved.brand || brand);
+            pic.onerror = function () { this.onerror = null; this.src = this.getAttribute("data-ph"); };
+            pic.removeAttribute("data-done");
+            pic.dataset.tries = "0";
+            pic.src = saved.image;
+          }
+          card.setAttribute("title", `${saved.brand || brand} ${saved.model_name || model}`);
+        }
+        const inList = (BRW.devices || []).find(x => Number(x.id) === id);
+        if (inList) {
+          inList.brand = saved.brand || brand;
+          inList.model_name = saved.model_name || model;
+          if (saved.image) inList.image = saved.image;
+        }
+        closeDeviceEditor();
+        showToast(res.message || tr("الجهاز اتعدّل", "Device updated"));
+      } catch (err) {
+        msg.textContent = err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    const first = wrap.querySelector("#scrEdModel");
+    if (first) { first.focus(); first.select(); }
+  }
+
+  function closeDeviceEditor() {
+    document.getElementById("scrDeviceEditor")?.remove();
   }
 
   /**
@@ -3200,6 +3358,20 @@
     document.getElementById("btnBoardRefresh")?.addEventListener("click", () => loadStockBoard());
     let soloTimer = 0;
     let devTimer = 0;
+    document.getElementById("scrBrandToggle")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const picker = document.getElementById("scrBrandPicker");
+      if (picker && picker.classList.contains("is-open")) closeBrandMenu();
+      else openBrandMenu();
+    });
+    // أي ضغطة برّه القايمة بتقفلها
+    document.addEventListener("click", (e) => {
+      const picker = document.getElementById("scrBrandPicker");
+      if (!picker || !picker.classList.contains("is-open")) return;
+      if (!picker.contains(e.target)) closeBrandMenu();
+    });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeBrandMenu(); });
+
     document.getElementById("scrDeviceSearch")?.addEventListener("input", e => {
       window.clearTimeout(devTimer);
       const q = e.currentTarget.value.trim();
@@ -3210,12 +3382,7 @@
       if (inp) inp.value = "";
       searchAllDevices("");
     });
-    document.getElementById("scrSoloSearch")?.addEventListener("input", e => {
-      window.clearTimeout(soloTimer);
-      const q = e.currentTarget.value.trim();
-      soloTimer = window.setTimeout(() => { BRD.soloQ = q; BRD.soloShown = 30; paintSoloList(); }, 180);
-    });
-    loadStockBoard();
+    // لوحة الرفوف/الأسماء/الناقص اتشالت من القسم — الأجهزة بس هي اللي فاضلة
 
     /* مستعرض الأجهزة: الماركات على الشريط + أول ماركة مفتوحة */
     paintBrandOptions();
@@ -3230,26 +3397,7 @@
 
     /* ١ إضافة جهاز */
     document.getElementById("scrAddDeviceForm")?.addEventListener("submit", submitAddDevice);
-    document.getElementById("scrAddBrandForm")?.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const name = (document.getElementById("scrBrandNew")?.value || "").trim();
-      if (!name) return;
-      // الماركة بتوجد أول ما تحطّ فيها اسم جهاز — بنجهزها ونختارها على طول
-      const sel = document.getElementById("scrDevBrand");
-      if (sel && ![...sel.options].some(o => o.value.toLowerCase() === name.toLowerCase())) {
-        const opt = document.createElement("option");
-        opt.value = name;
-        opt.textContent = name;
-        sel.appendChild(opt);
-      }
-      if (sel) sel.value = name;
-      BRW.brand = name;
-      paintBrandList();
-      await loadBrandDevices(1);
-      document.getElementById("scrBrandNew").value = "";
-      document.getElementById("scrDevModel")?.focus();
-      showToast(tr(`ماركة ${name} جاهزة — اكتب اسم الجهاز`, `${name} ready — type the device name`));
-    });
+
     let brTimer = 0;
     document.getElementById("scrBrandDeviceSearch")?.addEventListener("input", e => {
       window.clearTimeout(brTimer);

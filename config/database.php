@@ -1095,6 +1095,10 @@ class Database
                     if ($curUrl !== '' && !preg_match('#^https?://#i', $curUrl)) {
                         continue;
                     }
+                    // لينك صورة حطّه الأدمن بنفسه (دريڤ/جوجل)؟ منكتبش عليه أبدًا
+                    if ($curUrl !== '' && stripos($curUrl, 'gsmarena.com') === false) {
+                        continue;
+                    }
                     $curSlug = (string)($row['image_slug'] ?? '');
                     if ($curSlug === $slug && $curUrl !== '') {
                         continue; // محدّثة خلاص
